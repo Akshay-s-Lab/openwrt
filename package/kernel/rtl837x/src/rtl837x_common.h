@@ -150,6 +150,11 @@ struct rtk_gsw {
 	bool mirror_ingress;
 	struct list_head mdb_entries;
 	struct mutex mdb_lock;
+	/* Set while the CPU-port watchdog holds the conduit closed itself,
+	 * with the user ports that were running when it closed it.
+	 */
+	bool cpu_reset_pending;
+	u32 cpu_reset_users;
 	struct net_device *ethernet_master;
 	struct sfp_bus *sfp_bus;
 	struct gpio_chip *gpio_chip;
