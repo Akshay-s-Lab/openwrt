@@ -1581,7 +1581,9 @@ static void rtl837x_teardown(struct dsa_switch *ds)
 		l2.mac = entry->mac;
 		l2.ivl = 1;
 		l2.vid_fid = entry->vid;
+		mutex_lock(&rtl837x_ind_lock);
 		ret = rtk_l2_mcastAddr_del(&l2);
+		mutex_unlock(&rtl837x_ind_lock);
 		if (ret != RT_ERR_OK && ret != RT_ERR_L2_ENTRY_NOTFOUND)
 			dev_warn(gsw->dev, "failed to remove MDB entry %pM vid %u\n",
 				 entry->mac.octet, entry->vid);
@@ -2556,10 +2558,12 @@ static int rtl837x_mdb_write(struct rtl837x_mdb_entry *entry, u16 port_mask)
 	l2.vid_fid = entry->vid;
 	l2.portmask.bits[0] = port_mask;
 
+	mutex_lock(&rtl837x_ind_lock);
 	if (port_mask)
 		ret = rtk_l2_mcastAddr_add(&l2);
 	else
 		ret = rtk_l2_mcastAddr_del(&l2);
+	mutex_unlock(&rtl837x_ind_lock);
 
 	return rtl837x_l2_to_errno(ret);
 }
