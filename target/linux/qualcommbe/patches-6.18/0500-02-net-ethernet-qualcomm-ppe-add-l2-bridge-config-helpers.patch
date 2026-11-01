@@ -29,16 +29,19 @@ untouched.
 
 Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 ---
---- a/drivers/net/ethernet/qualcomm/ppe/ppe.h
-+++ b/drivers/net/ethernet/qualcomm/ppe/ppe.h
-@@ -8,12 +8,14 @@
- 
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe.h
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe.h
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe.h
+@@ -9,6 +9,7 @@
  #include <linux/compiler.h>
+ #include <linux/device.h>
  #include <linux/interconnect.h>
 +#include <linux/mutex.h>
+ #include <linux/of.h>
  
  struct device;
- struct regmap;
+@@ -16,6 +17,7 @@ struct regmap;
  struct dentry;
  
  struct ppe_ports;
@@ -46,7 +49,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  /* Per-SoC PPE parameters. The PPE register layer is shared between the
   * HPPE (IPQ807x) and APPE (IPQ9574) generations; this collects the few
-@@ -55,6 +57,9 @@ struct ppe_variant {
+@@ -57,6 +59,9 @@ struct ppe_variant {
   * @num_ports: Number of PPE ports.
   * @debugfs_root: Debugfs root entry.
   * @ports: PPE MAC ports.
@@ -56,7 +59,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
   * @num_icc_paths: Number of interconnect paths.
   * @icc_paths: Interconnect path array.
   *
-@@ -70,6 +75,10 @@ struct ppe_device {
+@@ -72,6 +77,10 @@ struct ppe_device {
  	unsigned int num_ports;
  	struct dentry *debugfs_root;
  	struct ppe_ports *ports;
@@ -67,9 +70,11 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	unsigned int num_icc_paths;
  	struct icc_bulk_data icc_paths[] __counted_by(num_icc_paths);
  };
---- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-+++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-@@ -1469,6 +1469,378 @@ int ppe_ring_queue_map_set(struct ppe_de
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
+@@ -1591,6 +1591,378 @@ int ppe_ring_queue_map_set(struct ppe_de
  }
  
  /**
@@ -448,7 +453,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
   * ppe_queue_scheduler_get - get scheduler of PPE hardware queue
   * @ppe_dev: PPE device
   * @node_id: PPE queue ID or flow ID
-@@ -2058,6 +2430,21 @@ static int ppe_bridge_init(struct ppe_de
+@@ -2211,6 +2583,21 @@ static int ppe_bridge_init(struct ppe_de
  		return ret;
  
  	for (i = 1; i < ppe_dev->num_ports; i++) {
@@ -470,7 +475,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		/* Enable invalid VSI forwarding for all the physical ports
  		 * to CPU port0, in case no VSI is assigned to the physical
  		 * port.
-@@ -2071,6 +2458,10 @@ static int ppe_bridge_init(struct ppe_de
+@@ -2224,6 +2611,10 @@ static int ppe_bridge_init(struct ppe_de
  
  		PPE_L2_PORT_SET_INVALID_VSI_FWD_EN(port_cfg, true);
  		PPE_L2_PORT_SET_DST_INFO(port_cfg, 0);
@@ -481,7 +486,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  		ret = regmap_bulk_write(ppe_dev->regmap, reg,
  					port_cfg, ARRAY_SIZE(port_cfg));
-@@ -2112,6 +2503,14 @@ int ppe_hw_config(struct ppe_device *ppe
+@@ -2265,6 +2656,14 @@ int ppe_hw_config(struct ppe_device *ppe
  {
  	int ret;
  
@@ -496,8 +501,10 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	ret = ppe_config_bm(ppe_dev);
  	if (ret)
  		return ret;
---- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
-+++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
 @@ -6,6 +6,7 @@
  #ifndef __PPE_CONFIG_H__
  #define __PPE_CONFIG_H__
@@ -562,8 +569,10 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  int ppe_queue_scheduler_set(struct ppe_device *ppe_dev,
  			    int node_id, bool flow_level, int port,
  			    struct ppe_scheduler_cfg scheduler_cfg);
---- a/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
-+++ b/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
 @@ -137,6 +137,21 @@
  #define PPE_EG_BRIDGE_CONFIG_ADDR		0x20044
  #define PPE_EG_BRIDGE_CONFIG_QUEUE_CNT_EN	BIT(2)

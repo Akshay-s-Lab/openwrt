@@ -45,8 +45,10 @@ drives it follows - so this is dormant on its own.
 
 Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 ---
---- a/drivers/net/ethernet/qualcomm/ppe/edma.c
-+++ b/drivers/net/ethernet/qualcomm/ppe/edma.c
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma.c
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma.c
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma.c
 @@ -18,6 +18,7 @@
  #include <linux/reset.h>
  
@@ -92,7 +94,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  }
  
  /**
-@@ -896,6 +920,7 @@ int edma_setup(struct ppe_device *ppe_de
+@@ -902,6 +926,7 @@ int edma_setup(struct ppe_device *ppe_de
  
  	edma_ctx->ppe_dev = ppe_dev;
  	edma_ctx->has_vports = ppe_dev->variant->has_vports;
@@ -100,8 +102,10 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	edma_ctx->rx_buf_size = rx_buff_size;
  
  	edma_ctx->tx_requeue_stop = false;
---- a/drivers/net/ethernet/qualcomm/ppe/edma.h
-+++ b/drivers/net/ethernet/qualcomm/ppe/edma.h
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma.h
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma.h
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma.h
 @@ -122,11 +122,14 @@ struct edma_intr_info {
   * @tx_rings: Tx Descriptor Ring, SW is producer
   * @txcmpl_rings: Tx complete Ring, SW is consumer
@@ -136,9 +140,11 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  /* Global EDMA context. */
  extern struct edma_context *edma_ctx;
  
---- a/drivers/net/ethernet/qualcomm/ppe/edma_port.c
-+++ b/drivers/net/ethernet/qualcomm/ppe/edma_port.c
-@@ -234,7 +234,7 @@ static netdev_tx_t edma_port_xmit(struct
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_port.c
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma_port.c
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_port.c
+@@ -322,7 +322,7 @@ static netdev_tx_t edma_port_xmit(struct
  	result = edma_tx_gso_segment(skb, dev, &segs);
  	if (likely(result == EDMA_TX_GSO_NOT_NEEDED)) {
  		/* Transmit the packet. */
@@ -147,7 +153,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  		if (unlikely(ret == EDMA_TX_FAIL_NO_DESC)) {
  			if (likely(!edma_ctx->tx_requeue_stop)) {
-@@ -271,19 +271,7 @@ static netdev_tx_t edma_port_xmit(struct
+@@ -377,19 +377,7 @@ static netdev_tx_t edma_port_xmit(struct
  	u64_stats_update_end(&stats->syncp);
  
  	dev_kfree_skb_any(skb);
@@ -168,8 +174,10 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  	return NETDEV_TX_OK;
  }
---- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
-+++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
 @@ -86,6 +86,30 @@ enum edma_tx_gso_status edma_tx_gso_segm
  	return EDMA_TX_GSO_SUCCEED;
  }
@@ -201,7 +209,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  /**
   * edma_tx_complete - Reap Tx completion descriptors.
   * @work_to_do: Work to do.
-@@ -395,7 +419,7 @@ static u32 edma_tx_skb_nr_frags(struct e
+@@ -402,7 +426,7 @@ static u32 edma_tx_skb_nr_frags(struct e
  
  static void edma_tx_fill_desc(struct edma_port_priv *port_priv,
  				 struct edma_txdesc_pri *txd, struct sk_buff *skb,
@@ -210,7 +218,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  {
  	struct ppe_port *port = port_priv->ppe_port;
  	int port_id = port->port_id;
-@@ -410,6 +434,20 @@ static void edma_tx_fill_desc(struct edm
+@@ -417,6 +441,20 @@ static void edma_tx_fill_desc(struct edm
  	/* Check if the packet needs TSO
  	 * This will be mostly true for SG packets.
  	 */
@@ -231,7 +239,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	if (unlikely(skb_is_gso(skb))) {
  		if ((skb_shinfo(skb)->gso_type == SKB_GSO_TCPV4) ||
  		    (skb_shinfo(skb)->gso_type == SKB_GSO_TCPV6)) {
-@@ -465,7 +503,8 @@ static void edma_tx_fill_desc(struct edm
+@@ -472,7 +510,8 @@ static void edma_tx_fill_desc(struct edm
  static struct edma_txdesc_pri *edma_tx_skb_first_desc(struct edma_port_priv *port_priv,
  						      struct edma_txdesc_ring *txdesc_ring,
  						      struct sk_buff *skb, u32 *hw_next_to_use,
@@ -241,7 +249,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  {
  	struct ppe_device *ppe_dev = edma_ctx->ppe_dev;
  	struct edma_txdesc_pri *txd = NULL;
-@@ -487,7 +526,7 @@ static struct edma_txdesc_pri *edma_tx_s
+@@ -494,7 +533,7 @@ static struct edma_txdesc_pri *edma_tx_s
  
  	EDMA_TXDESC_BUFFER_ADDR_SET(txd, buff_addr);
  	EDMA_TXDESC_POOL_ID_SET(txd, 0);
@@ -250,7 +258,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  	/* Set packet length in the descriptor. */
  	EDMA_TXDESC_DATA_LEN_SET(txd, buf_len);
-@@ -703,7 +742,7 @@ static u32 edma_tx_avail_desc(struct edm
+@@ -728,7 +767,7 @@ u32 edma_tx_ring_avail_desc(struct edma_
   */
  enum edma_tx_status edma_tx_ring_xmit(struct net_device *netdev,
  				      struct sk_buff *skb, struct edma_txdesc_ring *txdesc_ring,
@@ -259,7 +267,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  {
  	struct edma_txdesc_stats *txdesc_stats = &txdesc_ring->txdesc_stats;
  	struct edma_port_priv *port_priv = netdev_priv(netdev);
-@@ -738,7 +777,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
+@@ -763,7 +802,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
  	 */
  	if (likely(!skb_is_nonlinear(skb))) {
  		txdesc = edma_tx_skb_first_desc(port_priv, txdesc_ring, skb,
@@ -268,7 +276,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		if (unlikely(!txdesc)) {
  			netdev_dbg(netdev, "No descriptor available for ring %d\n",
  				   txdesc_ring->id);
-@@ -786,7 +825,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
+@@ -811,7 +850,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
  		}
  
  		txdesc = edma_tx_skb_first_desc(port_priv, txdesc_ring, skb,
@@ -277,7 +285,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		if (unlikely(!txdesc)) {
  			netdev_dbg(netdev, "No non-linear descriptor available for ring %d\n",
  				   txdesc_ring->id);
-@@ -835,3 +874,116 @@ enum edma_tx_status edma_tx_ring_xmit(st
+@@ -860,3 +899,116 @@ enum edma_tx_status edma_tx_ring_xmit(st
  
  	return EDMA_TX_OK;
  }
@@ -394,8 +402,10 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 +	rcu_read_unlock();
 +	return ret == EDMA_TX_OK ? 0 : -EBUSY;
 +}
---- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
-+++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
+Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
+===================================================================
+--- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
++++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
 @@ -53,6 +53,35 @@
  	(EDMA_DST_PORT_TYPE_SET(EDMA_DST_PORT_BITMAP_TYPE) | \
  	 EDMA_DST_PORT_ID_SET(x)))
@@ -442,6 +452,6 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 +		       struct edma_txdesc_ring *txdesc_ring,
 +		       struct edma_port_tx_stats *stats, int src_vp);
 +int edma_tx_vp_inject(u32 vp_id, struct sk_buff *skb);
+ u32 edma_tx_ring_avail_desc(struct edma_txdesc_ring *txdesc_ring);
  u32 edma_tx_complete(u32 work_to_do,
  		     struct edma_txcmpl_ring *txcmpl_ring);
- irqreturn_t edma_tx_handle_irq(int irq, void *ctx);
