@@ -27,8 +27,10 @@ Co-developed-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
 Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
 ---
 
---- a/src/ap/ieee802_11.c
-+++ b/src/ap/ieee802_11.c
+Index: hostapd-2026.08.07~831364bf/src/ap/ieee802_11.c
+===================================================================
+--- hostapd-2026.08.07~831364bf.orig/src/ap/ieee802_11.c
++++ hostapd-2026.08.07~831364bf/src/ap/ieee802_11.c
 @@ -4789,7 +4789,7 @@ static void handle_auth(struct hostapd_d
  	    !(hapd->conf->mesh & MESH_ENABLED) &&
  	    (!sta->added_unassoc || link_addr_changed) &&
@@ -46,8 +48,10 @@ Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
  
  		 /* Do not allow the FT-over-DS exception to be used more than
  		  * once per authentication exchange to guarantee a new TK is
---- a/src/ap/sta_info.c
-+++ b/src/ap/sta_info.c
+Index: hostapd-2026.08.07~831364bf/src/ap/sta_info.c
+===================================================================
+--- hostapd-2026.08.07~831364bf.orig/src/ap/sta_info.c
++++ hostapd-2026.08.07~831364bf/src/ap/sta_info.c
 @@ -295,7 +295,46 @@ static void __ap_free_sta(struct hostapd
  	}
  #endif /* CONFIG_IEEE80211BE */
@@ -137,6 +141,24 @@ Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
  		}
  	}
  }
+@@ -2420,7 +2468,7 @@ void hostapd_free_mld_partner_stas(struc
+ 		    sta->mld_assoc_link_id != hapd->mld_link_id)
+ 			continue;
+ 
+-		ap_sta_remove_link_sta(hapd, sta);
++		ap_sta_remove_link_sta(hapd, sta, 0);
+ 	}
+ }
+ 
+@@ -2458,7 +2506,7 @@ void ap_free_sta_all_links(struct hostap
+ 
+ 	assoc_sta = hostapd_ml_get_assoc_sta(hapd, sta, &assoc_hapd);
+ 	if (assoc_sta) {
+-		ap_sta_remove_link_sta(assoc_hapd, assoc_sta);
++		ap_sta_remove_link_sta(assoc_hapd, assoc_sta, 0);
+ 		hapd = assoc_hapd;
+ 		sta = assoc_sta;
+ 	}
 @@ -2467,7 +2515,8 @@ void ap_free_sta_all_links(struct hostap
  }
  
@@ -177,8 +199,10 @@ Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
  	return 0;
  }
  
---- a/src/ap/sta_info.h
-+++ b/src/ap/sta_info.h
+Index: hostapd-2026.08.07~831364bf/src/ap/sta_info.h
+===================================================================
+--- hostapd-2026.08.07~831364bf.orig/src/ap/sta_info.h
++++ hostapd-2026.08.07~831364bf/src/ap/sta_info.h
 @@ -377,6 +377,7 @@ struct sta_info {
  	bool neg_ttlm_assoc;
  	bool neg_ttlm_assoc_reject;
@@ -206,8 +230,10 @@ Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
  void ap_sta_free_wpa_sm(struct hostapd_data *hapd, struct sta_info *sta);
  void ap_sta_restore_wpa_sm(struct hostapd_data *hapd, struct sta_info *sta,
  			   struct wpa_state_machine *prev_sm);
---- a/src/ap/utils.c
-+++ b/src/ap/utils.c
+Index: hostapd-2026.08.07~831364bf/src/ap/utils.c
+===================================================================
+--- hostapd-2026.08.07~831364bf.orig/src/ap/utils.c
++++ hostapd-2026.08.07~831364bf/src/ap/utils.c
 @@ -75,8 +75,15 @@ static int prune_associations(struct hos
  
  #ifdef CONFIG_IEEE80211BE
@@ -224,8 +250,10 @@ Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
  #endif /* CONFIG_IEEE80211BE */
  
  		wpa_printf(MSG_INFO, "%s: Prune association for " MACSTR,
---- a/src/ap/wpa_auth_glue.c
-+++ b/src/ap/wpa_auth_glue.c
+Index: hostapd-2026.08.07~831364bf/src/ap/wpa_auth_glue.c
+===================================================================
+--- hostapd-2026.08.07~831364bf.orig/src/ap/wpa_auth_glue.c
++++ hostapd-2026.08.07~831364bf/src/ap/wpa_auth_glue.c
 @@ -1335,7 +1335,7 @@ static int hostapd_wpa_auth_add_sta_ft(v
  		 * previous association. */
  		wpa_printf(MSG_DEBUG,
