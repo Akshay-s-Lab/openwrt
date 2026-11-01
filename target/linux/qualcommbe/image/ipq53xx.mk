@@ -100,6 +100,6 @@ define Device/glinet_gl-be9300
 		ath12k-firmware-qcn9274 ipq-wifi-glinet_gl-be9300 \
 		kmod-hwmon-pwmfan kmod-qrtr-smd kmod-rtl837x-dsa \
 		kmod-phy-realtek ethtool e2fsprogs f2fsck mkf2fs dumpimage \
-		kmod-ramoops
+		kmod-ramoops kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-qcom
 endef
 TARGET_DEVICES += glinet_gl-be9300
