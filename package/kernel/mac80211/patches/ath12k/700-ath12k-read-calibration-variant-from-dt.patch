@@ -32,7 +32,7 @@ Changes in v2:
 
 --- a/drivers/net/wireless/ath/ath12k/core.c
 +++ b/drivers/net/wireless/ath/ath12k/core.c
-@@ -843,6 +843,28 @@ int ath12k_core_check_smbios(struct ath1
+@@ -849,6 +849,28 @@ int ath12k_core_check_smbios(struct ath1
  	return 0;
  }
  
