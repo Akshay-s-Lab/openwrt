@@ -298,7 +298,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  			mlo_idx++;
  
  			break;
-@@ -2738,12 +2843,24 @@ err:
+@@ -2738,11 +2843,23 @@ err:
  
  static int ath12k_qmi_assign_target_mem_chunk(struct ath12k_base *ab)
  {
@@ -306,14 +306,13 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 +	struct ath12k_hw_group *ag = ab->ag;
  	struct reserved_mem *rmem;
  	size_t avail_rmem_size;
- 	u32 bdf_addr_offset;
 -	int i, idx, ret;
 +	int i, idx, mlo_idx, ret;
 +	int mlo_size = 0;
-+
-+	mutex_lock(&ag->mutex);
  
 -	for (i = 0, idx = 0; i < ab->qmi.mem_seg_count; i++) {
++	mutex_lock(&ag->mutex);
++
 +	if (!ag->mlo_mem.init_done) {
 +		memset(ag->mlo_mem.chunk, 0, sizeof(ag->mlo_mem.chunk));
 +		ag->mlo_mem.init_done = true;
@@ -325,7 +324,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		switch (ab->qmi.target_mem[i].type) {
  		case HOST_DDR_REGION_TYPE:
  			rmem = ath12k_core_get_reserved_mem(ab, 0);
-@@ -2865,6 +2982,28 @@ static int ath12k_qmi_assign_target_mem_
+@@ -2816,6 +2933,28 @@ static int ath12k_qmi_assign_target_mem_
  			ab->qmi.target_mem[idx].type = ab->qmi.target_mem[i].type;
  			idx++;
  			break;
@@ -354,7 +353,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		case M3_DUMP_REGION_TYPE:
  			rmem = ath12k_core_get_reserved_mem(ab, 1);
  			if (!rmem) {
-@@ -2903,9 +3042,22 @@ static int ath12k_qmi_assign_target_mem_
+@@ -2854,9 +2993,22 @@ static int ath12k_qmi_assign_target_mem_
  	}
  	ab->qmi.mem_seg_count = idx;
  

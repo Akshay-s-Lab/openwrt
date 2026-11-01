@@ -26,7 +26,7 @@ station has a different generation. Frames without a station (sta_gen
  };
  
  struct ath12k_skb_rxcb {
-@@ -539,6 +541,12 @@ struct ath12k_sta {
+@@ -541,6 +543,12 @@ struct ath12k_sta {
  
  	bool enable_4addr;
  
@@ -41,7 +41,7 @@ station has a different generation. Frames without a station (sta_gen
  	 * come from different devices (different ab->base_lock).
 --- a/drivers/net/wireless/ath/ath12k/mac.c
 +++ b/drivers/net/wireless/ath/ath12k/mac.c
-@@ -7779,6 +7779,18 @@ static int ath12k_mac_select_links(struc
+@@ -7881,6 +7881,18 @@ static int ath12k_mac_select_links(struc
  	return 0;
  }
  
@@ -60,7 +60,7 @@ station has a different generation. Frames without a station (sta_gen
  int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
  			    struct ieee80211_vif *vif,
  			    struct ieee80211_sta *sta,
-@@ -7814,6 +7826,7 @@ int ath12k_mac_op_sta_state(struct ieee8
+@@ -7916,6 +7928,7 @@ int ath12k_mac_op_sta_state(struct ieee8
  	    new_state == IEEE80211_STA_NONE) {
  		memset(ahsta, 0, sizeof(*ahsta));
  		ahsta->free_logical_link_idx_map = U16_MAX;
@@ -134,7 +134,7 @@ station has a different generation. Frames without a station (sta_gen
  	status.sta = peer->sta;
 --- a/drivers/net/wireless/ath/ath12k/wifi7/hw.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
-@@ -937,6 +937,8 @@ static void ath12k_wifi7_mac_op_tx(struc
+@@ -943,6 +943,8 @@ static void ath12k_wifi7_mac_op_tx(struc
  	link_id = u32_get_bits(info->control.flags, IEEE80211_TX_CTRL_MLO_LINK);
  	memset(skb_cb, 0, sizeof(*skb_cb));
  	skb_cb->vif = vif;

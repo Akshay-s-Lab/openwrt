@@ -199,7 +199,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  static int ath12k_qmi_assign_target_mem_chunk(struct ath12k_base *ab)
  {
  	struct target_mem_chunk *chunk;
-@@ -2851,6 +2949,10 @@ static int ath12k_qmi_assign_target_mem_
+@@ -2850,6 +2948,10 @@ static int ath12k_qmi_assign_target_mem_
  	int i, idx, mlo_idx, ret;
  	int mlo_size = 0;
  

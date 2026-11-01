@@ -31,7 +31,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 ---
 --- a/drivers/net/wireless/ath/ath12k/wmi.c
 +++ b/drivers/net/wireless/ath/ath12k/wmi.c
-@@ -7580,9 +7580,24 @@ static void ath12k_peer_sta_kickout_even
+@@ -7612,9 +7612,24 @@ static void ath12k_peer_sta_kickout_even
  	struct wmi_peer_sta_kickout_arg arg = {};
  	struct ath12k_link_vif *arvif;
  	struct ieee80211_sta *sta;
@@ -57,7 +57,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	if (ath12k_pull_peer_sta_kickout_ev(ab, skb, &arg) != 0) {
  		ath12k_warn(ab, "failed to extract peer sta kickout event");
-@@ -7591,6 +7606,51 @@ static void ath12k_peer_sta_kickout_even
+@@ -7623,6 +7638,51 @@ static void ath12k_peer_sta_kickout_even
  
  	rcu_read_lock();
  
@@ -109,7 +109,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	spin_lock_bh(&ab->base_lock);
  
  	arsta = ath12k_link_sta_find_by_addr(ab, arg.mac_addr);
-@@ -7612,9 +7672,51 @@ static void ath12k_peer_sta_kickout_even
+@@ -7644,9 +7704,51 @@ static void ath12k_peer_sta_kickout_even
  	ahsta = arsta->ahsta;
  	sta = ath12k_ahsta_to_sta(ahsta);
  

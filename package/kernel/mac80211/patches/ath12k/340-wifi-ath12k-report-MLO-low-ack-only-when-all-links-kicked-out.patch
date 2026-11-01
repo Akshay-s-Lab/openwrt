@@ -20,7 +20,7 @@ come from different devices, under different ab->base_lock.
 ---
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
-@@ -538,6 +538,13 @@ struct ath12k_sta {
+@@ -540,6 +540,13 @@ struct ath12k_sta {
  	enum ieee80211_sta_state state;
  
  	bool enable_4addr;
@@ -47,7 +47,7 @@ come from different devices, under different ab->base_lock.
   * won't start, we have the same functionality already in hostapd. Unit
 --- a/drivers/net/wireless/ath/ath12k/wmi.c
 +++ b/drivers/net/wireless/ath/ath12k/wmi.c
-@@ -7596,6 +7596,45 @@ static void ath12k_scan_event(struct ath
+@@ -7642,6 +7642,45 @@ static void ath12k_scan_event(struct ath
  	rcu_read_unlock();
  }
  
@@ -93,7 +93,7 @@ come from different devices, under different ab->base_lock.
  static void ath12k_peer_sta_kickout_event(struct ath12k_base *ab, struct sk_buff *skb)
  {
  	struct wmi_peer_sta_kickout_arg arg = {};
-@@ -7747,6 +7786,10 @@ static void ath12k_peer_sta_kickout_even
+@@ -7793,6 +7832,10 @@ static void ath12k_peer_sta_kickout_even
  		}
  		fallthrough;
  	default:

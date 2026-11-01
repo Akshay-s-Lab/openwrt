@@ -37,7 +37,7 @@ id. LUT targets are unchanged.
  	ath12k_dp_rx_peer_tid_cleanup(ar, peer);
  	peer->dp_peer->dp_setup_done = false;
  	spin_unlock_bh(&dp->dp_lock);
-@@ -1487,6 +1493,7 @@ static int ath12k_dp_setup(struct ath12k
+@@ -1516,6 +1522,7 @@ static int ath12k_dp_setup(struct ath12k
  	mutex_init(&dp->link_peer_rhash_tbl_lock);
  
  	dp->reo_cmd_cache_flush_count = 0;
