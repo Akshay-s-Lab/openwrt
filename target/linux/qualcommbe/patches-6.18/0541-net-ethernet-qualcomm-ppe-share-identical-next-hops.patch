@@ -89,14 +89,14 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	struct ppe_ft_my_mac my_macs[PPE_MY_MAC_TBL_ENTRIES];
  	struct ppe_ft_pub_ip pub_ips[PPE_PUB_IP_TBL_ENTRIES];
  	struct ppe_ft_pppoe pppoe[PPE_FT_PPPOE_SESSIONS];
-@@ -1684,6 +1700,84 @@ static void ppe_ft_tunnel_put(struct ppe
+@@ -1687,6 +1703,84 @@ static void ppe_ft_tunnel_put(struct ppe
  	memset(tunnel, 0, sizeof(*tunnel));
  }
  
 +static u32 ppe_ft_nexthop_key(const struct ppe_flow_nexthop *nh)
 +{
 +	u32 port = nh->port | nh->l3_if << 8 | nh->pub_ip_index << 16;
-+	u32 tags = (u16)nh->vid | (u32)(u16)nh->svid << 16;
++	u32 tags = (u16)nh->vid;
 +	u32 mac = jhash(nh->mac, ETH_ALEN, 0);
 +
 +	return jhash_3words(port, tags, (__force u32)nh->dnat_ip, mac);
@@ -106,11 +106,11 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 +				 const struct ppe_flow_nexthop *b)
 +{
 +	/* Do not hash or compare structure padding. All hardware rewrite
-+	 * fields participate, including both tags and the DNAT address.
++	 * fields participate, including the VLAN tag and the DNAT address.
 +	 */
 +	return a->port == b->port && a->l3_if == b->l3_if &&
 +	       ether_addr_equal(a->mac, b->mac) && a->vid == b->vid &&
-+	       a->svid == b->svid && a->pub_ip_index == b->pub_ip_index &&
++	       a->pub_ip_index == b->pub_ip_index &&
 +	       a->dnat_ip == b->dnat_ip;
 +}
 +
@@ -174,7 +174,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  /* Hash key of a flow's source IP for the host refcount table. */
  static u32 ppe_ft_host_key(const struct ppe_flow_entry *flow)
  {
-@@ -1851,7 +1945,7 @@ static int ppe_ft_flow_replace(struct pp
+@@ -1854,7 +1948,7 @@ static int ppe_ft_flow_replace(struct pp
  	struct in6_addr lwt_local = {}, lwt_remote = {};
  	u8 lwt_hop_limit = 0;
  	bool tunnel_flow, tunnel_encap = false, lwt_tunnel = false;
@@ -183,7 +183,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	int pppoe_pushes = 0, csums = 0;
  	int iport = -1, imtu = 0;
  
-@@ -2572,23 +2666,19 @@ put_idev:
+@@ -2575,23 +2669,19 @@ put_idev:
  			goto err_my_mac;
  	}
  
@@ -214,7 +214,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	ret = ppe_flow_entry_add(ft->ppe_dev, &flow->entry);
  	if (ret < 0)
-@@ -2614,7 +2704,6 @@ put_idev:
+@@ -2617,7 +2707,6 @@ put_idev:
  		}
  	}
  
@@ -222,7 +222,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	mutex_unlock(&ft->lock);
  	if (tdev)
  		dev_put(tdev);
-@@ -2623,19 +2712,19 @@ put_idev:
+@@ -2626,19 +2715,19 @@ put_idev:
  
  err_hw_flow:
  	if (!ppe_ft_flow_hw_del(ft, flow)) {
@@ -247,7 +247,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  err_my_mac:
  	ppe_ft_my_mac_put(ft, flow->my_mac);
  err_pppoe:
-@@ -2691,7 +2780,7 @@ static int ppe_ft_flow_destroy(struct pp
+@@ -2694,7 +2783,7 @@ static int ppe_ft_flow_destroy(struct pp
  
  	if (ppe_ft_flow_hw_del(ft, flow)) {
  		ppe_ft_host_put(ft, &flow->entry);
@@ -256,7 +256,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		ppe_ft_my_mac_put(ft, flow->my_mac);
  		ppe_ft_my_mac_put(ft, flow->ingress_my_mac);
  		ppe_ft_pppoe_put(ft, flow->pppoe);
-@@ -3341,12 +3430,18 @@ static int ppe_ft_flows_show(struct seq_
+@@ -3344,12 +3433,18 @@ static int ppe_ft_flows_show(struct seq_
  	struct ppe_flowtable *ft = seq->private;
  	struct rhashtable_iter iter;
  	struct ppe_ft_flow *flow;
@@ -276,7 +276,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	mutex_unlock(&ft->lock);
  
  	seq_printf(seq,
-@@ -3362,6 +3457,9 @@ static int ppe_ft_flows_show(struct seq_
+@@ -3365,6 +3460,9 @@ static int ppe_ft_flows_show(struct seq_
  			   atomic_long_read(&ft->rejects[i]));
  	seq_putc(seq, '\n');
  
@@ -286,7 +286,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	rhashtable_walk_enter(&ft->flows, &iter);
  	rhashtable_walk_start(&iter);
  	while ((flow = rhashtable_walk_next(&iter))) {
-@@ -3584,6 +3682,7 @@ int ppe_flowtable_setup(struct ppe_devic
+@@ -3587,6 +3685,7 @@ int ppe_flowtable_setup(struct ppe_devic
  	}
  
  	hash_init(ft->hosts);
@@ -294,7 +294,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	ft->ppp_nb.notifier_call = ppe_ft_ppp_event;
  	ppe_dev->flowtable = ft;
  
-@@ -3628,6 +3727,7 @@ void ppe_flowtable_destroy(struct ppe_de
+@@ -3631,6 +3730,7 @@ void ppe_flowtable_destroy(struct ppe_de
  	struct ppe_flowtable *ft = ppe_dev->flowtable;
  	struct ppe_ft_flow *flow, *flow_tmp;
  	struct ppe_ft_host *host;
@@ -302,7 +302,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	struct hlist_node *tmp;
  	int i;
  
-@@ -3663,6 +3763,10 @@ void ppe_flowtable_destroy(struct ppe_de
+@@ -3666,6 +3766,10 @@ void ppe_flowtable_destroy(struct ppe_de
  		hash_del(&host->node);
  		kfree(host);
  	}

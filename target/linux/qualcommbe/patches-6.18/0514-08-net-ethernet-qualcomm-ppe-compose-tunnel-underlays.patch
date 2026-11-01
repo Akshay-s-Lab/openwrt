@@ -218,15 +218,16 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		underlay->poisoned = true;
  		underlay->refcnt = 1;
  		WARN_ONCE(1, "quarantining an undeletable tunnel underlay\n");
-@@ -1088,6 +1208,7 @@ static int ppe_ft_tunnel_resolve(struct
+@@ -1088,6 +1208,8 @@ static int ppe_ft_tunnel_resolve(struct
  				 const struct in6_addr *remote,
  				 struct ppe_ft_tunnel *tunnel)
  {
++	struct net_device_path_ctx ctx = {};
 +	struct net_device_path_stack stack = {};
  	struct flowi6 fl6 = {
  		.flowi6_oif = link,
  		.saddr = *local,
-@@ -1095,39 +1216,123 @@ static int ppe_ft_tunnel_resolve(struct
+@@ -1095,39 +1217,125 @@ static int ppe_ft_tunnel_resolve(struct
  	};
  	struct neighbour *neigh;
  	struct dst_entry *dst;
@@ -252,7 +253,9 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 -		ret = -EOPNOTSUPP;
 -		goto out_dst;
 +	rcu_read_lock();
-+	ret = dev_fill_forward_path(dst->dev, daddr, &stack);
++	ctx.dev = dst->dev;
++	ether_addr_copy(ctx.daddr, daddr);
++	ret = dev_fill_forward_path(&ctx, &stack);
 +	if (ret)
 +		goto out_unlock;
 +
@@ -370,7 +373,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  out_dst:
  	dst_release(dst);
  	return ret;
-@@ -1136,41 +1341,70 @@ out_dst:
+@@ -1136,41 +1344,70 @@ out_dst:
  static bool ppe_ft_tunnel_match(const struct ppe_ft_tunnel *tunnel,
  				const struct net_device *dev,
  				const struct in6_addr *local,
@@ -448,7 +451,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	tunnel->ref.refcnt = 1;
  	tunnel->dev = dev;
  	tunnel->local = *local;
-@@ -1181,10 +1415,8 @@ static int ppe_ft_tunnel_get(struct ppe_
+@@ -1181,10 +1418,8 @@ static int ppe_ft_tunnel_get(struct ppe_
  	tunnel->decap_index = -1;
  	tunnel->vp = -1;
  
@@ -461,7 +464,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	if (l3_if < 0) {
  		ret = l3_if;
  		goto err_clear;
-@@ -1207,6 +1439,10 @@ static int ppe_ft_tunnel_get(struct ppe_
+@@ -1207,6 +1442,10 @@ static int ppe_ft_tunnel_get(struct ppe_
  	ipip6.hop_limit = tunnel->hop_limit;
  	ipip6.vp = tunnel->vp;
  	ipip6.l3_if = l3_if;
@@ -472,7 +475,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	ppe_tunnel_ipip6_decap_build(&decap, &ipip6);
  	ppe_tunnel_ipip6_encap_build(&encap, &ipip6);
  
-@@ -1263,8 +1499,9 @@ err_decap:
+@@ -1263,8 +1502,9 @@ err_decap:
  err_encap_id:
  	ppe_tunnel_id_free(ft->ppe_dev, tunnel->encap_id);
  err_underlay:
@@ -483,7 +486,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	memset(tunnel, 0, sizeof(*tunnel));
  	return ret;
  }
-@@ -1304,7 +1541,8 @@ static void ppe_ft_tunnel_put(struct ppe
+@@ -1304,7 +1544,8 @@ static void ppe_ft_tunnel_put(struct ppe
  
  	ppe_tunnel_vp_free(ft->ppe_dev, tunnel->vp);
  	ppe_tunnel_id_free(ft->ppe_dev, tunnel->encap_id);

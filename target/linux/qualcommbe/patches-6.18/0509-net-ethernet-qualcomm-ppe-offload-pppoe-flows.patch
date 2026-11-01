@@ -381,15 +381,15 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 +static int ppe_ft_pppoe_path(struct net_device *ppp_dev,
 +			     struct ppe_ft_pppoe_path *topo)
 +{
++	struct net_device_path_ctx ctx = { .dev = ppp_dev };
 +	struct net_device_path_stack stack = {};
-+	u8 daddr[ETH_ALEN] = {};
 +	bool have_pppoe = false;
 +	int i, ret;
 +
 +	topo->port = -1;
 +	topo->mtu = ppp_dev->mtu;
 +	rcu_read_lock();
-+	ret = dev_fill_forward_path(ppp_dev, daddr, &stack);
++	ret = dev_fill_forward_path(&ctx, &stack);
 +	if (ret)
 +		goto out_unlock;
 +
