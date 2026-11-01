@@ -26,7 +26,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 
 --- a/src/ap/dfs.c
 +++ b/src/ap/dfs.c
-@@ -10,6 +10,7 @@
+@@ -11,6 +11,7 @@
  #include "utils/includes.h"
  
  #include "utils/common.h"
@@ -34,7 +34,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  #include "common/ieee802_11_defs.h"
  #include "common/hw_features_common.h"
  #include "common/wpa_ctrl.h"
-@@ -25,6 +25,8 @@ enum dfs_channel_type {
+@@ -28,6 +29,8 @@ enum dfs_channel_type {
  	DFS_NO_CAC_YET, /* radar-not-yet-available */
  };
  
@@ -43,7 +43,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  static struct hostapd_channel_data *
  dfs_downgrade_bandwidth(struct hostapd_iface *iface, int *secondary_channel,
  			u8 *oper_centr_freq_seg0_idx,
-@@ -847,6 +849,31 @@ static unsigned int dfs_get_cac_time(str
+@@ -846,6 +849,31 @@ static unsigned int dfs_get_cac_time(str
  }
  
  
@@ -75,7 +75,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  /*
   * Main DFS handler
   * 1 - continue channel/ap setup
-@@ -938,8 +963,24 @@ int hostapd_handle_dfs(struct hostapd_if
+@@ -938,8 +966,24 @@ int hostapd_handle_dfs(struct hostapd_if
  		hostapd_get_oper_centr_freq_seg1_idx(iface->conf),
  		dfs_use_radar_background(iface));
  
@@ -113,7 +113,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  			     int ht_enabled, int chan_offset, int chan_width,
 --- a/src/ap/hostapd.h
 +++ b/src/ap/hostapd.h
-@@ -756,6 +756,7 @@ struct hostapd_iface {
+@@ -794,6 +794,7 @@ struct hostapd_iface {
  
  	void (*scan_cb)(struct hostapd_iface *iface);
  	int num_ht40_scan_tries;
@@ -123,7 +123,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	unsigned int num_sta_seen;
 --- a/src/ap/hw_features.c
 +++ b/src/ap/hw_features.c
-@@ -21,6 +21,7 @@
+@@ -23,6 +23,7 @@
  #include "ieee802_11.h"
  #include "beacon.h"
  #include "hw_features.h"
@@ -131,16 +131,17 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  
  void hostapd_free_hw_features(struct hostapd_hw_modes *hw_features,
-@@ -612,5 +613,6 @@ void hostapd_stop_setup_timers(struct ho
+@@ -612,6 +613,7 @@ static void ap_ht40_scan_retry(void *elo
+ void hostapd_stop_setup_timers(struct hostapd_iface *iface)
  {
  	eloop_cancel_timeout(ap_ht40_scan_retry, iface, NULL);
 +	hostapd_dfs_cancel_cac_retry(iface);
- }
  
- 
+ 	/* The scan results can still arrive through a partner link */
+ 	if (iface->scan_cb == ieee80211n_check_scan)
 --- a/src/drivers/driver_nl80211.c
 +++ b/src/drivers/driver_nl80211.c
-@@ -11585,14 +11585,22 @@ static int nl80211_start_radar_detection
+@@ -11681,14 +11681,22 @@ static int nl80211_start_radar_detection
  		return -1;
  	}
  
@@ -158,15 +159,14 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  			   "nl80211: Radar detection (CAC) on link_id=%d",
  			   freq->link_id);
  
--		if (nla_put_u8(msg, NL80211_ATTR_MLO_LINK_ID, freq->link_id)) {
-+		if (nla_put_u8(msg, NL80211_ATTR_MLO_LINK_ID, freq->link_id)) {
+ 		if (nla_put_u8(msg, NL80211_ATTR_MLO_LINK_ID, freq->link_id)) {
  			nlmsg_free(msg);
 -			return -1;
 +			return -ENOBUFS;
  		}
  	}
  
-@@ -11604,9 +11611,9 @@ static int nl80211_start_radar_detection
+@@ -11698,9 +11706,9 @@ static int nl80211_start_radar_detection
  		return 0;
  	}
  
@@ -178,5 +178,3 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  }
  
  #ifdef CONFIG_TDLS
--- 
-2.51.0

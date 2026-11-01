@@ -24,7 +24,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 
 --- a/src/drivers/driver_nl80211_event.c
 +++ b/src/drivers/driver_nl80211_event.c
-@@ -2718,6 +2718,16 @@ static void nl80211_process_radar_event(
+@@ -2769,6 +2769,16 @@ static void nl80211_process_radar_event(
  					union wpa_event_data *data,
  					enum nl80211_radar_event event_type)
  {
@@ -41,7 +41,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	wpa_printf(MSG_DEBUG,
  		   "nl80211: DFS event on freq %d MHz, ht: %d, offset: %d, width: %d, cf1: %dMHz, cf2: %dMHz, link_id=%d",
  		   data->dfs_event.freq, data->dfs_event.ht_enabled,
-@@ -2728,19 +2738,19 @@ static void nl80211_process_radar_event(
+@@ -2778,19 +2788,19 @@ static void nl80211_process_radar_event(
  
  	switch (event_type) {
  	case NL80211_RADAR_DETECTED:
@@ -66,9 +66,3 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  				     data);
  		break;
  	case NL80211_RADAR_CAC_STARTED:
--		wpa_supplicant_event(bss->ctx, EVENT_DFS_CAC_STARTED, data);
-+		wpa_supplicant_event(ctx, EVENT_DFS_CAC_STARTED, data);
- 		break;
- 	default:
--- 
-2.51.0
