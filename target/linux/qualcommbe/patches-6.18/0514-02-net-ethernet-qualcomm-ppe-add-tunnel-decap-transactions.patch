@@ -49,7 +49,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	if (ret)
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe.h
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe.h
-@@ -70,6 +70,7 @@ struct ppe_variant {
+@@ -72,6 +72,7 @@ struct ppe_variant {
   * @fdb_cmd_id: Rolling command ID of the last issued FDB operation.
   * @flow_lock: Lock to serialize the L3 flow operation registers.
   * @flow_cmd_id: Rolling command ID of the last issued flow operation.
@@ -57,7 +57,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
   * @num_icc_paths: Number of interconnect paths.
   * @icc_paths: Interconnect path array.
   *
-@@ -93,6 +94,8 @@ struct ppe_device {
+@@ -95,6 +96,8 @@ struct ppe_device {
  	/* Serialize the L3 flow operation registers. */
  	struct mutex flow_lock;
  	u8 flow_cmd_id;

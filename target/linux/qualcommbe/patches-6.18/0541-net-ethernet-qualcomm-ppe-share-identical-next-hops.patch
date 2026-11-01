@@ -22,10 +22,8 @@ fails open through the existing software path.
 
 Signed-off-by: JiaY-shi <shi05275@163.com>
 ---
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
 @@ -22,6 +22,7 @@
  #include <linux/if_arp.h>
  #include <linux/if_vlan.h>

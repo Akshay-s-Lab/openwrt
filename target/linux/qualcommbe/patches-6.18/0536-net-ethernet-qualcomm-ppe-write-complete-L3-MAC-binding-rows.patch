@@ -22,7 +22,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe.h
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe.h
-@@ -74,6 +74,7 @@
+@@ -76,6 +76,7 @@ struct ppe_variant {
   * @fdb_lock: Lock to serialize the hardware FDB operation registers.
   * @fdb_cmd_id: Rolling command ID of the last issued FDB operation.
   * @flow_lock: Lock to serialize the L3 flow operation registers.
@@ -30,7 +30,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
   * @flow_cmd_id: Rolling command ID of the last issued flow operation.
   * @tunnel_lock: Lock serializing tunnel operands, commands and tables.
   * @num_icc_paths: Number of interconnect paths.
-@@ -99,6 +100,7 @@
+@@ -101,6 +102,7 @@ struct ppe_device {
  	u8 fdb_cmd_id;
  	/* Serialize the L3 flow operation registers. */
  	struct mutex flow_lock;
@@ -40,7 +40,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	struct mutex tunnel_lock;
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_flow.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_flow.c
-@@ -323,14 +323,12 @@
+@@ -323,14 +323,12 @@ int ppe_my_mac_set(struct ppe_device *pp
  		   bool valid)
  {
  	u32 reg = PPE_MY_MAC_TBL_ADDR + PPE_MY_MAC_TBL_INC * index;
@@ -55,7 +55,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	if (valid) {
  		val[0] = (u32)addr[2] << 24 | addr[3] << 16 |
  			 addr[4] << 8 | addr[5];
-@@ -342,10 +340,7 @@
+@@ -342,10 +340,7 @@ int ppe_my_mac_set(struct ppe_device *pp
  		 * interface which used its previous address.
  		 */
  		for (i = 0; i < PPE_IN_L3_IF_TBL_ENTRIES; i++) {
@@ -67,7 +67,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  			if (ret)
  				return ret;
  		}
-@@ -381,10 +376,11 @@
+@@ -381,10 +376,11 @@ int ppe_l3_if_set(struct ppe_device *ppe
  	u32 reg;
  	int ret;
  
@@ -80,7 +80,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	in[0] &= ~(PPE_IN_L3_IF_W0_MRU | PPE_IN_L3_IF_W0_MTU |
  		   PPE_IN_L3_IF_W0_TTL_DEC_BYPASS |
-@@ -415,7 +411,7 @@
+@@ -415,7 +411,7 @@ int ppe_l3_if_set(struct ppe_device *ppe
  
  	ret = regmap_bulk_write(ppe_dev->regmap, reg, in, ARRAY_SIZE(in));
  	if (ret)
@@ -89,7 +89,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	eg[0] = (u32)addr[2] << 24 | addr[3] << 16 | addr[4] << 8 | addr[5];
  	eg[1] = FIELD_PREP(PPE_EG_L3_IF_W1_MAC_ADDR_HI,
-@@ -428,22 +424,40 @@
+@@ -428,22 +424,40 @@ int ppe_l3_if_set(struct ppe_device *ppe
  
  	reg = PPE_EG_L3_IF_TBL_ADDR + PPE_EG_L3_IF_TBL_INC * index;
  
@@ -136,7 +136,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  }
  
  int ppe_l3_if_clear(struct ppe_device *ppe_dev, int index)
-@@ -452,13 +466,17 @@
+@@ -452,13 +466,17 @@ int ppe_l3_if_clear(struct ppe_device *p
  	u32 reg;
  	int ret;
  
@@ -156,7 +156,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  }
  
  /**
-@@ -662,6 +680,7 @@
+@@ -662,6 +680,7 @@ int ppe_flow_hw_init(struct ppe_device *
  	int type, ret;
  
  	mutex_init(&ppe_dev->flow_lock);

@@ -40,7 +40,7 @@ Signed-off-by: Francois Guerraz <kubrick@fgv6.net>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/edma.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma.c
-@@ -56,13 +56,13 @@ MODULE_PARM_DESC(edma_rx_mitigation_pkt_
+@@ -54,13 +54,13 @@ MODULE_PARM_DESC(edma_rx_mitigation_pkt_
  
  s32 edma_rx_mitigation_timer = EDMA_RX_MITIGATION_TIMER_DEF;
  module_param(edma_rx_mitigation_timer, int, 0444);
@@ -59,7 +59,7 @@ Signed-off-by: Francois Guerraz <kubrick@fgv6.net>
  module_param(edma_tx_mitigation_pkt_cnt, int, 0444);
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
-@@ -184,13 +184,13 @@ static void edma_cfg_rx_desc_ring_config
+@@ -205,13 +205,13 @@ static void edma_cfg_rx_desc_ring_config
  	if (edma_rx_mitigation_pkt_cnt < EDMA_RX_MITIGATION_PKT_CNT_MIN ||
  	    edma_rx_mitigation_pkt_cnt > EDMA_RX_MITIGATION_PKT_CNT_MAX) {
  		pr_err("Invalid Rx mitigation packet count configured:%d for ring:%d. Using the default packet counter value:%d\n",

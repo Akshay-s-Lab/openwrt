@@ -217,7 +217,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		 * first port joined, refuse changing it mid-flight.
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-@@ -1872,7 +1872,8 @@ static void ppe_fdb_entry_pack(const str
+@@ -1994,7 +1994,8 @@ static void ppe_fdb_entry_pack(const str
  	val[2] |= FIELD_PREP(PPE_FDB_W2_SA_CMD, PPE_ACTION_FORWARD);
  	val[2] |= FIELD_PREP(PPE_FDB_W2_DA_CMD, PPE_ACTION_FORWARD);
  	val[2] |= FIELD_PREP(PPE_FDB_W2_HIT_AGE,
@@ -227,7 +227,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  }
  
  /* Unpack the 3-word layout of the FDB table and the FDB operation result
-@@ -1908,8 +1909,8 @@ static void ppe_fdb_entry_unpack(const u
+@@ -2030,8 +2031,8 @@ static void ppe_fdb_entry_unpack(const u
  	else
  		entry->port = PPE_FDB_PORT_NONE;
  

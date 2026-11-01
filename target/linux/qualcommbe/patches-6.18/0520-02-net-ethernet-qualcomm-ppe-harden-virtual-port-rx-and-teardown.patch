@@ -19,7 +19,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
-@@ -623,6 +623,7 @@ static int edma_cfg_rx_rings_setup(void)
+@@ -636,6 +636,7 @@ static int edma_cfg_rx_rings_setup(void)
  		rxdesc_ring = &edma_ctx->rx_rings[ring_idx];
  		rxdesc_ring->count = EDMA_RX_RING_SIZE;
  		rxdesc_ring->ring_id = rx->ring_start + ring_idx;

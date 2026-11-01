@@ -23,9 +23,9 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
 +#include <linux/bitmap.h>
  #include <linux/compiler.h>
+ #include <linux/device.h>
  #include <linux/interconnect.h>
- #include <linux/mutex.h>
-@@ -22,6 +23,9 @@ struct ppe_flowtable;
+@@ -24,6 +25,9 @@ struct ppe_flowtable;
   * survive from physical-port setup through later virtual-port use.
   */
  #define PPE_PORT_ID_COUNT	256
@@ -35,7 +35,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  /* Per-SoC PPE parameters. The PPE register layer is shared between the
   * HPPE (IPQ807x) and APPE (IPQ9574) generations; this collects the few
-@@ -96,6 +100,11 @@ struct ppe_device {
+@@ -98,6 +102,11 @@ struct ppe_device {
  	u8 flow_cmd_id;
  	/* Serialize the APPE tunnel command and table registers. */
  	struct mutex tunnel_lock;

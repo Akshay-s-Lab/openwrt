@@ -29,10 +29,8 @@ untouched.
 
 Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 ---
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe.h
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe.h
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe.h
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe.h
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe.h
 @@ -9,6 +9,7 @@
  #include <linux/compiler.h>
  #include <linux/device.h>
@@ -70,10 +68,8 @@ Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe.h
  	unsigned int num_icc_paths;
  	struct icc_bulk_data icc_paths[] __counted_by(num_icc_paths);
  };
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
 @@ -1591,6 +1591,378 @@ int ppe_ring_queue_map_set(struct ppe_de
  }
  
@@ -501,10 +497,8 @@ Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
  	ret = ppe_config_bm(ppe_dev);
  	if (ret)
  		return ret;
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
 @@ -6,6 +6,7 @@
  #ifndef __PPE_CONFIG_H__
  #define __PPE_CONFIG_H__
@@ -569,10 +563,8 @@ Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_config.h
  int ppe_queue_scheduler_set(struct ppe_device *ppe_dev,
  			    int node_id, bool flow_level, int port,
  			    struct ppe_scheduler_cfg scheduler_cfg);
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_regs.h
 @@ -137,6 +137,21 @@
  #define PPE_EG_BRIDGE_CONFIG_ADDR		0x20044
  #define PPE_EG_BRIDGE_CONFIG_QUEUE_CNT_EN	BIT(2)

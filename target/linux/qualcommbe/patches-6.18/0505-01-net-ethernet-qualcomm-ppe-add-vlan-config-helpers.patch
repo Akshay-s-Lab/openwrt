@@ -14,7 +14,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-@@ -1566,6 +1566,135 @@ int ppe_vsi_eg_mode_set(struct ppe_devic
+@@ -1688,6 +1688,135 @@ int ppe_vsi_eg_mode_set(struct ppe_devic
  }
  
  /**
@@ -150,7 +150,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
   * ppe_port_bridge_txmac_set - Enable or disable the bridge TX MAC of a port
   * @ppe_dev: PPE device
   * @port: PPE port to configure
-@@ -1971,6 +2100,23 @@ int ppe_fdb_port_flush(struct ppe_device
+@@ -2093,6 +2222,23 @@ int ppe_fdb_port_flush(struct ppe_device
  }
  
  /**

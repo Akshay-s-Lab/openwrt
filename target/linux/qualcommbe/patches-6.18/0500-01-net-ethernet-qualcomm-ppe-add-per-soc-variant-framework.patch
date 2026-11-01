@@ -64,7 +64,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  MODULE_DEVICE_TABLE(of, qcom_ppe_of_match);
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe.h
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe.h
-@@ -15,6 +15,38 @@ struct dentry;
+@@ -17,6 +17,38 @@ struct dentry;
  
  struct ppe_ports;
  
@@ -103,7 +103,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  /**
   * struct ppe_device - PPE device private data.
   * @dev: PPE device structure.
-@@ -33,6 +65,7 @@ struct ppe_ports;
+@@ -35,6 +67,7 @@ struct ppe_ports;
  struct ppe_device {
  	struct device *dev;
  	struct regmap *regmap;

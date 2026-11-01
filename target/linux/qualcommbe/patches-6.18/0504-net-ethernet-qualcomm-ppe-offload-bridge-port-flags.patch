@@ -225,7 +225,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		 * already offloaded as a VLAN-unaware bridge.
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-@@ -1472,16 +1472,22 @@ int ppe_ring_queue_map_set(struct ppe_de
+@@ -1594,16 +1594,22 @@ int ppe_ring_queue_map_set(struct ppe_de
   * ppe_vsi_members_set - Set the member ports of the PPE VSI
   * @ppe_dev: PPE device
   * @vsi: VSI ID to configure
@@ -254,7 +254,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  {
  	u32 reg, vsi_cfg[2];
  	int ret;
-@@ -1492,10 +1498,10 @@ int ppe_vsi_members_set(struct ppe_devic
+@@ -1614,10 +1620,10 @@ int ppe_vsi_members_set(struct ppe_devic
  	if (ret)
  		return ret;
  
@@ -269,7 +269,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	PPE_VSI_SET_NEW_ADDR_LRN_EN(vsi_cfg, true);
  	PPE_VSI_SET_NEW_ADDR_FWD_CMD(vsi_cfg, PPE_ACTION_FORWARD);
  	PPE_VSI_SET_STATION_MOVE_LRN_EN(vsi_cfg, true);
-@@ -1582,6 +1588,27 @@ int ppe_port_bridge_txmac_set(struct ppe
+@@ -1704,6 +1710,27 @@ int ppe_port_bridge_txmac_set(struct ppe
  }
  
  /**

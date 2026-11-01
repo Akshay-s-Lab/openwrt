@@ -16,7 +16,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_port.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_port.c
-@@ -309,6 +309,23 @@ static int edma_port_set_mac_address(str
+@@ -415,6 +415,23 @@ static int edma_port_set_mac_address(str
  	return 0;
  }
  
@@ -40,7 +40,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  static const struct net_device_ops edma_port_netdev_ops = {
  	.ndo_open = edma_port_open,
  	.ndo_stop = edma_port_close,
-@@ -320,9 +337,22 @@ static const struct net_device_ops edma_
+@@ -426,9 +443,22 @@ static const struct net_device_ops edma_
  	.ndo_eth_ioctl = edma_port_ioctl,
  	.ndo_features_check = edma_port_feature_check,
  	.ndo_select_queue = edma_port_select_queue,

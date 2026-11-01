@@ -437,7 +437,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	ppe_dev->bridge = NULL;
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-@@ -1855,9 +1855,16 @@ static void ppe_fdb_entry_pack(const str
+@@ -1977,9 +1977,16 @@ static void ppe_fdb_entry_pack(const str
  {
  	u32 dst_info;
  
@@ -457,7 +457,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  	val[0] = (u32)entry->addr[2] << 24 | entry->addr[3] << 16 |
  		 entry->addr[4] << 8 | entry->addr[5];
-@@ -1904,10 +1911,14 @@ static void ppe_fdb_entry_unpack(const u
+@@ -2026,10 +2033,14 @@ static void ppe_fdb_entry_unpack(const u
  	dst_info |= FIELD_PREP(PPE_FDB_DST_INFO_HI,
  			       FIELD_GET(PPE_FDB_W2_DST_INFO_HI, val[2]));
  	if (FIELD_GET(PPE_FDB_DST_INFO_TYPE, dst_info) ==

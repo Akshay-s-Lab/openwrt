@@ -24,7 +24,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_rx.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_rx.c
-@@ -167,6 +167,16 @@
+@@ -167,6 +167,16 @@ static void edma_rx_scatter_reset(struct
  	rxdesc_ring->last = NULL;
  	rxdesc_ring->pdesc_head = NULL;
  	rxdesc_ring->vp_punt_src = -1;
@@ -41,7 +41,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  }
  
  /* Hand a source-virtual-port frame to its destination. A frame whose
-@@ -206,7 +216,9 @@
+@@ -206,7 +216,9 @@ static void edma_rx_vp_punt_last_segment
  
  	edma_rx_scatter_reset(rxdesc_ring);
  
@@ -52,7 +52,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		ppe_vp_miss_disable(edma_ctx->ppe_dev, vp);
  		dev_kfree_skb_any(skb_head);
  		return;
-@@ -258,7 +270,9 @@
+@@ -258,7 +270,9 @@ static void edma_rx_process_last_segment
  	rx_stats = this_cpu_ptr(pcpu_stats->rx_stats);
  
  	if (unlikely(page_mode)) {
@@ -63,7 +63,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  			/* Discard the SKB that we have been building,
  			 * in addition to the SKB linked to current descriptor.
  			 */
-@@ -361,7 +375,8 @@
+@@ -361,7 +375,8 @@ static void edma_rx_handle_nr_frags(stru
  				    struct edma_rxdesc_pri *rxdesc_pri,
  				    struct sk_buff *skb)
  {
@@ -73,7 +73,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	u32 pkt_length;
  
  	pkt_length = EDMA_RXDESC_PACKET_LEN_GET(rxdesc_pri);
-@@ -369,9 +384,8 @@
+@@ -369,9 +384,8 @@ static void edma_rx_handle_nr_frags(stru
  		 edma_ctx, skb, pkt_length);
  
  	if (!(rxdesc_ring->head)) {
@@ -85,7 +85,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		rxdesc_ring->head = skb;
  		rxdesc_ring->last = NULL;
  		rxdesc_ring->pdesc_head = rxdesc_pri;
-@@ -379,7 +393,19 @@
+@@ -379,7 +393,19 @@ static void edma_rx_handle_nr_frags(stru
  		return;
  	}
  
@@ -106,7 +106,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	/* Append current frag at correct index as nr_frag of parent. */
  	skb_add_rx_frag(rxdesc_ring->head, skb_shinfo(rxdesc_ring->head)->nr_frags,
-@@ -673,6 +699,10 @@
+@@ -673,6 +699,10 @@ static int edma_rx_reap(struct edma_rxde
  		struct sk_buff *skb;
  		dma_addr_t dma_addr;
  		u32 dma_map_size;
@@ -117,7 +117,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  		skb = next_skb;
  		rxdesc_pri = next_rxdesc_pri;
-@@ -684,7 +714,52 @@
+@@ -684,7 +714,52 @@ static int edma_rx_reap(struct edma_rxde
  		else
  			dma_unmap_page(dev, dma_addr, PAGE_SIZE, DMA_FROM_DEVICE);
  
@@ -170,7 +170,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		cons_idx = (cons_idx + 1) & EDMA_RX_RING_SIZE_MASK;
  
  		/* Get the next Rx descriptor and its skb. The skb must advance
-@@ -694,6 +769,8 @@
+@@ -694,6 +769,8 @@ static int edma_rx_reap(struct edma_rxde
  		 */
  		next_rxdesc_pri = EDMA_RXDESC_PRI_DESC(rxdesc_ring, cons_idx);
  		next_skb = (struct sk_buff *)EDMA_RXDESC_OPAQUE_GET(next_rxdesc_pri);
@@ -179,7 +179,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  		/* Handle linear packets or initial segments first. */
  		if (likely(!(rxdesc_ring->head))) {
-@@ -735,7 +812,8 @@
+@@ -735,7 +812,8 @@ static int edma_rx_reap(struct edma_rxde
  				ndev = edma_rx_get_src_dev(rxdesc_stats,
  							   src_info, skb);
  				if (unlikely(!ndev)) {
@@ -210,7 +210,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	struct u64_stats_sync syncp;
  };
  
-@@ -264,6 +270,7 @@
+@@ -264,6 +270,7 @@ struct edma_rxfill_ring {
   * @sdma: Secondary descriptor ring physical address
   * @head: Head of the skb list in case of scatter-gather frame
   * @last: Last skb of the skb list in case of scatter-gather frame
@@ -218,7 +218,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
   */
  struct edma_rxdesc_ring {
  	struct napi_struct napi;
-@@ -282,6 +289,7 @@
+@@ -282,6 +289,7 @@ struct edma_rxdesc_ring {
  	struct sk_buff *head;
  	struct sk_buff *last;
  	int vp_punt_src;	/* source VP of an in-progress punt reassembly, or -1 */
@@ -228,7 +228,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  extern int edma_rx_napi_budget;
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_debugfs.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_debugfs.c
-@@ -89,6 +89,9 @@
+@@ -89,6 +89,9 @@ static int edma_debugfs_rx_rings_stats_s
  			rxdesc_stats[i].src_port_inval = stats->src_port_inval;
  			rxdesc_stats[i].src_port_inval_type = stats->src_port_inval_type;
  			rxdesc_stats[i].src_port_inval_netdev = stats->src_port_inval_netdev;
@@ -238,7 +238,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		} while (u64_stats_fetch_retry(&stats->syncp, start));
  	}
  
-@@ -104,6 +107,13 @@
+@@ -104,6 +107,13 @@ static int edma_debugfs_rx_rings_stats_s
  		seq_printf(m, "\t\t rxdesc[%d]:src_port_inval_netdev = %llu\n",
  			   i + rx->ring_start,
  			   rxdesc_stats[i].src_port_inval_netdev);
@@ -252,4 +252,3 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		seq_puts(m, "\n");
  	}
  
-

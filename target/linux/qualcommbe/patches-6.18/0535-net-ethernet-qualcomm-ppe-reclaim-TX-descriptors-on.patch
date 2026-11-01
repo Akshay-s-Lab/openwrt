@@ -16,10 +16,8 @@ slot even if the accounting invariant is violated.
 
 Signed-off-by: JiaY-shi <shi05275@163.com>
 ---
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
 @@ -124,23 +124,27 @@ static void edma_tx_buffer_unmap(struct
  
  	buf->dma = 0;
@@ -333,10 +331,8 @@ Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
  
  	netdev_dbg(netdev, "%s: skb:%pK tx_ring:%u proto:0x%x skb->len:%d\n port:%u prod_idx:%u ip_summed:0x%x\n",
  		   netdev->name, skb, txdesc_ring->id, ntohs(skb->protocol),
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
 @@ -275,6 +275,8 @@ struct edma_txcmpl_desc {
  	u32 word3;
  };
@@ -363,10 +359,8 @@ Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
  	struct edma_txdesc_pri *pdesc;
  	dma_addr_t pdma;
  	struct edma_txdesc_sec *sdesc;
-Index: linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_cfg_tx.c
-===================================================================
---- linux-6.18.60.orig/drivers/net/ethernet/qualcomm/ppe/edma_cfg_tx.c
-+++ linux-6.18.60/drivers/net/ethernet/qualcomm/ppe/edma_cfg_tx.c
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_cfg_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_cfg_tx.c
 @@ -79,6 +79,7 @@ static int edma_cfg_tx_desc_ring_setup(s
  {
  	struct ppe_device *ppe_dev = edma_ctx->ppe_dev;

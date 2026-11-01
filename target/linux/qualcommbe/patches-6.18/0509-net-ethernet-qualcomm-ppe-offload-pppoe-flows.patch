@@ -45,7 +45,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_port.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_port.c
-@@ -179,14 +179,14 @@ static int edma_port_change_mtu(struct n
+@@ -180,14 +180,14 @@ static int edma_port_change_mtu(struct n
  	port = port_priv->ppe_port;
  	old_mtu = netdev->mtu;
  	ret = ppe_l3_if_set(port->ppe_dev, port->port_id, netdev->dev_addr,
@@ -62,7 +62,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		return ret;
  	}
  
-@@ -318,7 +318,7 @@ static int edma_port_set_mac_address(str
+@@ -424,7 +424,7 @@ static int edma_port_set_mac_address(str
  
  	ret = ppe_l3_if_set(port_priv->ppe_port->ppe_dev,
  			    port_priv->ppe_port->port_id,
@@ -71,7 +71,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	if (ret) {
  		netdev_err(netdev, "set L3 interface MAC failed: %d\n", ret);
  		return ret;
-@@ -488,7 +488,7 @@ int edma_port_setup(struct ppe_port *por
+@@ -594,7 +594,7 @@ int edma_port_setup(struct ppe_port *por
  	}
  
  	ret = ppe_l3_if_set(ppe_dev, port_id, netdev->dev_addr,

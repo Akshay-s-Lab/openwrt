@@ -75,7 +75,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  }
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_config.c
-@@ -1599,6 +1599,99 @@ int ppe_port_stp_state_set(struct ppe_de
+@@ -1721,6 +1721,99 @@ int ppe_port_stp_state_set(struct ppe_de
  				  FIELD_PREP(PPE_CST_STATE_PORT_STATE, state));
  }
  

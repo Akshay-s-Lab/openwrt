@@ -21,7 +21,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 
 --- a/drivers/net/ethernet/qualcomm/ppe/edma.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma.c
-@@ -41,11 +41,11 @@ MODULE_PARM_DESC(rx_buff_size, "Rx Buffer size for Jumbo MRU value (default:0)");
+@@ -41,11 +41,11 @@ MODULE_PARM_DESC(rx_buff_size, "Rx Buffe
  
  int edma_rx_napi_budget = EDMA_RX_NAPI_WORK_DEF;
  module_param(edma_rx_napi_budget, int, 0444);
@@ -35,7 +35,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  int edma_rx_mitigation_pkt_cnt = EDMA_RX_MITIGATION_PKT_CNT_DEF;
  module_param(edma_rx_mitigation_pkt_cnt, int, 0444);
-@@ -154,8 +154,8 @@ static struct edma_hw_info ipq5332_hw_info = {
+@@ -154,8 +154,8 @@ static struct edma_hw_info ipq5332_hw_in
  	.tx = &ipq5332_tx_ring_info,
  	.txcmpl = &ipq5332_txcmpl_ring_info,
  	.max_ports = 2,
@@ -46,7 +46,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  };
  
  /* HW info for IPQ9574. */
-@@ -166,7 +166,7 @@ static struct edma_hw_info ipq9574_hw_info = {
+@@ -166,7 +166,7 @@ static struct edma_hw_info ipq9574_hw_in
  	.txcmpl = &ipq9574_txcmpl_ring_info,
  	.max_ports = 6,
  	.napi_budget_rx = 32,
@@ -57,7 +57,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  static int edma_clock_set_and_enable(struct device *dev,
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
-@@ -979,23 +979,25 @@ void edma_cfg_rx_napi_add(void)
+@@ -986,6 +986,7 @@ void edma_cfg_rx_napi_add(void)
  	struct edma_hw_info *hw_info = edma_ctx->hw_info;
  	struct edma_ring_info *rx = hw_info->rx;
  	u32 i;
@@ -65,7 +65,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	if (edma_rx_napi_budget < EDMA_RX_NAPI_WORK_MIN ||
  	    edma_rx_napi_budget > EDMA_RX_NAPI_WORK_MAX) {
- 		pr_err("Incorrect Rx NAPI budget: %d, setting to default: %d",
+@@ -993,16 +994,17 @@ void edma_cfg_rx_napi_add(void)
  		       edma_rx_napi_budget, hw_info->napi_budget_rx);
  		edma_rx_napi_budget = hw_info->napi_budget_rx;
  	}
@@ -84,7 +84,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 +	netdev_dbg(edma_ctx->dummy_dev, "Rx NAPI budget: %u\n", budget);
  }
  
- /**
+ /* Program the PPE hash to queue map from @bitmap, which selects the cores
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.h
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.h
 @@ -6,13 +6,13 @@
@@ -105,7 +105,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  #define EDMA_RX_PAGE_MODE_SKB_SIZE	256
 --- a/drivers/net/ethernet/qualcomm/ppe/edma_cfg_tx.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/edma_cfg_tx.c
-@@ -648,13 +648,15 @@ void edma_cfg_tx_napi_add(struct net_device *netdev, u32 port_id)
+@@ -648,6 +648,7 @@ void edma_cfg_tx_napi_add(struct net_dev
  	struct edma_hw_info *hw_info = edma_ctx->hw_info;
  	struct edma_txcmpl_ring *txcmpl_ring;
  	u32 i, ring_idx;
@@ -113,7 +113,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	if (edma_tx_napi_budget < EDMA_TX_NAPI_WORK_MIN ||
  	    edma_tx_napi_budget > EDMA_TX_NAPI_WORK_MAX) {
- 		pr_err("Incorrect Tx NAPI budget: %d, setting to default: %d",
+@@ -655,16 +656,17 @@ void edma_cfg_tx_napi_add(struct net_dev
  		       edma_tx_napi_budget, hw_info->napi_budget_tx);
  		edma_tx_napi_budget = hw_info->napi_budget_tx;
  	}
@@ -121,7 +121,6 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	/* Adding tx napi for a interface with each queue. */
  	for_each_possible_cpu(i) {
-@@ -661,10 +663,10 @@ void edma_cfg_tx_napi_add(struct net_device *netdev, u32 port_id)
  		ring_idx = ((port_id - 1) * num_possible_cpus()) + i;
  		txcmpl_ring = &edma_ctx->txcmpl_rings[ring_idx];
  		netif_napi_add_weight(netdev, &txcmpl_ring->napi,
