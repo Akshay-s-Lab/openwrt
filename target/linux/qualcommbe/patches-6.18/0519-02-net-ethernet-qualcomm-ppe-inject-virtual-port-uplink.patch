@@ -55,7 +55,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  #include "edma_cfg_tx.h"
  #include "edma_cfg_rx.h"
  #include "ppe_regs.h"
-@@ -205,6 +206,24 @@ int edma_err_stats_alloc(void)
+@@ -244,6 +245,24 @@ int edma_err_stats_alloc(void)
  		u64_stats_init(&stats->syncp);
  	}
  
@@ -80,7 +80,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	return 0;
  }
  
-@@ -219,6 +238,11 @@ void edma_err_stats_free(void)
+@@ -258,6 +277,11 @@ void edma_err_stats_free(void)
  		free_percpu(edma_ctx->err_stats);
  		edma_ctx->err_stats = NULL;
  	}
@@ -92,8 +92,8 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  }
  
  /**
-@@ -853,6 +877,7 @@ int edma_setup(struct ppe_device *ppe_de
- 	edma_ctx->hw_info = &ipq9574_hw_info;
+@@ -896,6 +920,7 @@ int edma_setup(struct ppe_device *ppe_de
+ 
  	edma_ctx->ppe_dev = ppe_dev;
  	edma_ctx->has_vports = ppe_dev->variant->has_vports;
 +	edma_ctx->vp_q_mask = num_possible_cpus() - 1;
@@ -201,7 +201,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  /**
   * edma_tx_complete - Reap Tx completion descriptors.
   * @work_to_do: Work to do.
-@@ -388,7 +412,7 @@ static u32 edma_tx_skb_nr_frags(struct e
+@@ -395,7 +419,7 @@ static u32 edma_tx_skb_nr_frags(struct e
  
  static void edma_tx_fill_desc(struct edma_port_priv *port_priv,
  				 struct edma_txdesc_pri *txd, struct sk_buff *skb,
@@ -210,7 +210,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  {
  	struct ppe_port *port = port_priv->ppe_port;
  	int port_id = port->port_id;
-@@ -403,6 +427,20 @@ static void edma_tx_fill_desc(struct edm
+@@ -410,6 +434,20 @@ static void edma_tx_fill_desc(struct edm
  	/* Check if the packet needs TSO
  	 * This will be mostly true for SG packets.
  	 */
@@ -231,7 +231,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  	if (unlikely(skb_is_gso(skb))) {
  		if ((skb_shinfo(skb)->gso_type == SKB_GSO_TCPV4) ||
  		    (skb_shinfo(skb)->gso_type == SKB_GSO_TCPV6)) {
-@@ -458,7 +496,8 @@ static void edma_tx_fill_desc(struct edm
+@@ -465,7 +503,8 @@ static void edma_tx_fill_desc(struct edm
  static struct edma_txdesc_pri *edma_tx_skb_first_desc(struct edma_port_priv *port_priv,
  						      struct edma_txdesc_ring *txdesc_ring,
  						      struct sk_buff *skb, u32 *hw_next_to_use,
@@ -241,7 +241,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  {
  	struct ppe_device *ppe_dev = edma_ctx->ppe_dev;
  	struct edma_txdesc_pri *txd = NULL;
-@@ -480,7 +519,7 @@ static struct edma_txdesc_pri *edma_tx_s
+@@ -487,7 +526,7 @@ static struct edma_txdesc_pri *edma_tx_s
  
  	EDMA_TXDESC_BUFFER_ADDR_SET(txd, buff_addr);
  	EDMA_TXDESC_POOL_ID_SET(txd, 0);
@@ -250,7 +250,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  
  	/* Set packet length in the descriptor. */
  	EDMA_TXDESC_DATA_LEN_SET(txd, buf_len);
-@@ -696,7 +735,7 @@ static u32 edma_tx_avail_desc(struct edm
+@@ -703,7 +742,7 @@ static u32 edma_tx_avail_desc(struct edm
   */
  enum edma_tx_status edma_tx_ring_xmit(struct net_device *netdev,
  				      struct sk_buff *skb, struct edma_txdesc_ring *txdesc_ring,
@@ -259,7 +259,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  {
  	struct edma_txdesc_stats *txdesc_stats = &txdesc_ring->txdesc_stats;
  	struct edma_port_priv *port_priv = netdev_priv(netdev);
-@@ -731,7 +770,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
+@@ -738,7 +777,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
  	 */
  	if (likely(!skb_is_nonlinear(skb))) {
  		txdesc = edma_tx_skb_first_desc(port_priv, txdesc_ring, skb,
@@ -268,7 +268,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		if (unlikely(!txdesc)) {
  			netdev_dbg(netdev, "No descriptor available for ring %d\n",
  				   txdesc_ring->id);
-@@ -779,7 +818,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
+@@ -786,7 +825,7 @@ enum edma_tx_status edma_tx_ring_xmit(st
  		}
  
  		txdesc = edma_tx_skb_first_desc(port_priv, txdesc_ring, skb,
@@ -277,7 +277,7 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
  		if (unlikely(!txdesc)) {
  			netdev_dbg(netdev, "No non-linear descriptor available for ring %d\n",
  				   txdesc_ring->id);
-@@ -828,3 +867,116 @@ enum edma_tx_status edma_tx_ring_xmit(st
+@@ -835,3 +874,116 @@ enum edma_tx_status edma_tx_ring_xmit(st
  
  	return EDMA_TX_OK;
  }

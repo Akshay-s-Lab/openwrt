@@ -184,7 +184,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	}
 --- a/Documentation/networking/qualcomm-ppe-offload.rst
 +++ b/Documentation/networking/qualcomm-ppe-offload.rst
-@@ -11,13 +11,13 @@ patch offloads keeps working through th
+@@ -11,13 +11,13 @@ for L3 flows - with no vendor frameworks
  patch offloads keeps working through the ordinary software path when
  the hardware cannot express it.
  
@@ -205,7 +205,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  Starting point
  --------------
-@@ -41,37 +41,35 @@ The offload is plain switchdev, not DSA
+@@ -41,37 +41,35 @@ switch ports the same way).
  Supported hardware and the SoC variant
  --------------------------------------
  
@@ -272,7 +272,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  L2 bridge offload
  -----------------
-@@ -176,7 +174,7 @@ wireless port bridged in hardware is no
+@@ -176,7 +174,7 @@ device's software receive path. The bind
  wireless port bridged in hardware is not the target, only routed and
  NAT'd traffic - and the egress source MAC rewrite sits on an L3 interface
  the virtual port reserves past the PPPoE and VLAN-uplink ones. Virtual

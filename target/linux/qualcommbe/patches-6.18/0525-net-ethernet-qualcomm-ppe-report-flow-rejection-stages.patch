@@ -20,7 +20,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
-@@ -225,6 +225,33 @@
+@@ -225,6 +225,33 @@ static_assert(offsetof(struct ppe_ft_tun
  
  #define PPE_FT_HOST_HASH_BITS	8
  
@@ -150,7 +150,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	/* The source MAC of this direction is the router MAC the
  	 * reverse direction ingresses on; the egress L3 interface
-@@ -2515,6 +2554,8 @@ err_tdev:
+@@ -2515,6 +2554,8 @@ err_prelock_ivp:
  	if (tdev)
  		dev_put(tdev);
  err_free:

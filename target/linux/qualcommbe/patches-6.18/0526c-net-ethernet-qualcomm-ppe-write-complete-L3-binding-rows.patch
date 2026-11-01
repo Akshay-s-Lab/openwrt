@@ -16,7 +16,8 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_flow.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_flow.c
-@@ -546,36 +546,42 @@ int ppe_vsi_l3_if_set(struct ppe_device
+@@ -546,14 +546,13 @@ rollback:
+ int ppe_vsi_l3_if_set(struct ppe_device *ppe_dev, int vsi, int l3_if)
  {
  	u32 reg = PPE_L3_VSI_ADDR + PPE_L3_VSI_INC * vsi;
 -	u32 mask = PPE_L3_VSI_L3_IF_VALID | PPE_L3_VSI_L3_IF_INDEX;
@@ -31,28 +32,20 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  }
  
  /**
-  * ppe_port_l3_if_set - Bind a PPE port to an L3 interface
-  * @ppe_dev: PPE device
-  * @port: PPE port to configure
-  * @l3_if: L3 interface index, negative to unbind
-  *
-  * Return: 0 on success, negative error code on failure.
-  */
- int ppe_port_l3_if_set(struct ppe_device *ppe_dev, int port, int l3_if)
- {
+@@ -569,13 +568,20 @@ int ppe_port_l3_if_set(struct ppe_device
  	u32 reg = PPE_L3_VP_PORT_TBL_ADDR + PPE_L3_VP_PORT_TBL_INC * port;
  	u32 mask = PPE_L3_VP_PORT_W0_L3_IF_VALID |
  		   PPE_L3_VP_PORT_W0_L3_IF_INDEX;
 -	u32 val = 0;
 +	u32 val[4];
 +	int ret;
- 
++
 +	ret = regmap_bulk_read(ppe_dev->regmap, reg, val, ARRAY_SIZE(val));
 +	if (ret)
 +		return ret;
 +
 +	val[0] &= ~mask;
-+
+ 
  	if (l3_if >= 0)
 -		val = PPE_L3_VP_PORT_W0_L3_IF_VALID |
 -		      FIELD_PREP(PPE_L3_VP_PORT_W0_L3_IF_INDEX, l3_if);
