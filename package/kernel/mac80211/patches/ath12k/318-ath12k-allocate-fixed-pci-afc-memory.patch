@@ -49,7 +49,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	FW_CRASH_DUMP_TYPE_MAX,
 --- a/drivers/net/wireless/ath/ath12k/qmi.c
 +++ b/drivers/net/wireless/ath/ath12k/qmi.c
-@@ -2561,7 +2561,14 @@ static void ath12k_qmi_free_target_mem_c
+@@ -2576,7 +2576,14 @@ static void ath12k_qmi_free_target_mem_c
  							      mlo_idx);
  			mlo_idx++;
  		} else {
@@ -65,7 +65,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  			    ab->qmi.target_mem[i].v.ioaddr) {
  				iounmap(ab->qmi.target_mem[i].v.ioaddr);
  				ab->qmi.target_mem[i].v.ioaddr = NULL;
-@@ -2866,6 +2873,19 @@ static int ath12k_qmi_assign_pci_target_
+@@ -2868,6 +2875,19 @@ static int ath12k_qmi_assign_pci_target_
  		chunk = &ab->qmi.target_mem[i];
  
  		switch (chunk->type) {
@@ -87,7 +87,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  		case PAGEABLE_MEM_REGION_TYPE:
 --- a/drivers/net/wireless/ath/ath12k/qmi.h
 +++ b/drivers/net/wireless/ath/ath12k/qmi.h
-@@ -168,6 +168,9 @@
+@@ -166,6 +166,9 @@ struct ath12k_qmi {
  #define QMI_WLANFW_MAX_PLATFORM_NAME_LEN_V01		64
  #define QMI_WLANFW_MAX_HOST_DDR_RANGE_SIZE_V01		3
  
