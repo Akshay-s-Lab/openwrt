@@ -5,6 +5,7 @@ Subject: [PATCH] cfg80211: allow secondary AP after DFS CAC
 When multiple AP interfaces share a DFS channel, only the first interface
 performs CAC. Allow subsequent interfaces to use the completed CAC while an
 AP is already beaconing across every requested DFS subchannel.
+Keep a channel unavailable after radar was detected on it.
 
 Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
@@ -46,12 +47,13 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	}
  
  	return false;
-@@ -1021,7 +1035,7 @@ void cfg80211_set_dfs_concurrent(struct
+@@ -1021,7 +1035,8 @@ void cfg80211_set_dfs_concurrent(struct
  			return;
  
  		if ((c->flags & IEEE80211_CHAN_RADAR) &&
 -		    !cfg80211_dfs_sta_present(wiphy, c))
-+		    !cfg80211_dfs_concurrent_present(wiphy, c))
++		    (c->dfs_state == NL80211_DFS_UNAVAILABLE ||
++		     !cfg80211_dfs_concurrent_present(wiphy, c)))
  			return;
  	}
  
