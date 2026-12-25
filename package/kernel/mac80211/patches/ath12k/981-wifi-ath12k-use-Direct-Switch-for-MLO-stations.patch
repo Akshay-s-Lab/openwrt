@@ -136,9 +136,9 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +module_param_named(ppe_ds_mlo, ath12k_ppe_ds_mlo, bool, 0444);
 +MODULE_PARM_DESC(ppe_ds_mlo, "Also use PPE Direct Switch for MLO stations");
 +
- bool ath12k_wifi7_ds_hw1_compat(struct ath12k_base *ab)
- {
- 	return ab->hw_rev == ATH12K_HW_QCN9274_HW10 &&
+ #define ATH12K_DS_RING_ENTRIES 1024
+ #define ATH12K_DS_BUFFER_COUNT 2048
+ #define ATH12K_DS_BUFFER_SIZE 2048
 @@ -58,12 +62,13 @@ bool ath12k_wifi7_ds_hw1_registered(struct ath12k_base *ab)
  enum ath12k_ds_fallback {
  	ATH12K_DS_FALLBACK_NONE,
@@ -298,6 +298,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  		return 0;
 +	if (dp->ab->hw_rev == ATH12K_HW_IPQ5332_HW10)
 +		dp->ds_rx_bidir = ath12k_ppe_ds_mlo;
- 	if (dp->ab->hw_rev != ATH12K_HW_QCN9274_HW10 &&
- 	    dp->ab->hw_rev != ATH12K_HW_QCN9274_HW20)
+ 	if (dp->ab->hw_rev != ATH12K_HW_QCN9274_HW20)
  		return 0;
+ 

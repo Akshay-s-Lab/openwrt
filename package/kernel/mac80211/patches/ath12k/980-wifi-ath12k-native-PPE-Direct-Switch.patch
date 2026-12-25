@@ -25,7 +25,7 @@ Original-commit: dfa0345057d5ef5dd7670544b833d3a5f92f62c0
 Signed-off-by: ViKing <viking.yfy@qq.com>
 
 [Rebased on this tree. Off unless ath12k_wifi7 is loaded with ppe_ds=1.
- Keep the WCN7850 peer metadata version.]
+ Without the QCN9274 hw1.0 support, whose RX descriptor layout is gone.]
 Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
 --- a/drivers/net/wireless/ath/ath12k/Kconfig
@@ -385,7 +385,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  };
  
  struct ath12k_tx_desc_params {
-@@ -391,6 +395,16 @@ struct ath12k_link_stats {
+@@ -391,6 +395,14 @@ struct ath12k_link_stats {
   * to arch specific module
   */
  struct ath12k_dp_arch_ops {
@@ -394,15 +394,13 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	int (*ds_stop)(struct ath12k_dp *dp);
 +	bool (*ds_dma_stopped)(struct ath12k_dp *dp);
 +	void (*ds_quarantine)(struct ath12k_dp *dp);
-+	int (*ds_peer_setup)(struct ath12k *ar, struct ath12k_link_vif *arvif,
-+			     struct ath12k_link_sta *arsta);
 +	int (*ds_sta_state)(struct ath12k *ar, struct ath12k_link_vif *arvif,
 +			    struct ath12k_link_sta *arsta, bool enable);
 +	void (*ds_vif_remove)(struct ath12k_link_vif *arvif, bool before, bool deleted);
  	int (*service_srng)(struct ath12k_dp *dp,
  			    struct ath12k_ext_irq_grp *irq_grp,
  			    int budget);
-@@ -456,6 +470,9 @@ struct ath12k_device_dp_stats {
+@@ -456,6 +468,9 @@ struct ath12k_device_dp_stats {
  };
  
  struct ath12k_dp {
@@ -412,7 +410,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	struct ath12k_base *ab;
  	u32 mon_dest_ring_stuck_cnt;
  	u8 num_bank_profiles;
-@@ -696,6 +713,8 @@ ath12k_dp_to_pdev_dp(struct ath12k_dp *dp, u8 pdev_idx)
+@@ -696,6 +711,8 @@ ath12k_dp_to_pdev_dp(struct ath12k_dp *dp, u8 pdev_idx)
  }
  
  void ath12k_dp_vdev_tx_attach(struct ath12k *ar, struct ath12k_link_vif *arvif);
@@ -624,29 +622,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  
  	if (ahvif->vdev_type == WMI_VDEV_TYPE_STA) {
  		ath12k_bss_disassoc(ar, arvif);
-@@ -7261,7 +7269,7 @@ static int ath12k_mac_station_add(struct ath12k *ar,
- 	struct ieee80211_vif *vif = ath12k_ahvif_to_vif(arvif->ahvif);
- 	struct ieee80211_sta *sta = ath12k_ahsta_to_sta(arsta->ahsta);
- 	struct ath12k_wmi_peer_create_arg peer_param = {};
--	int ret, delete_ret;
-+	int ret, delete_ret, ds_ret;
- 	struct ath12k_link_sta *temp_arsta;
- 
- 	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
-@@ -7326,6 +7334,12 @@ static int ath12k_mac_station_add(struct ath12k *ar,
- 				    arsta->addr, arvif->vdev_id, ret);
- 			goto free_peer;
- 		}
-+		if (ath12k_ab_to_dp(ab)->ops->ds_peer_setup) {
-+			ds_ret = ath12k_ab_to_dp(ab)->ops->ds_peer_setup(ar, arvif, arsta);
-+			if (ds_ret)
-+				ath12k_warn(ab, "Direct Switch peer metadata setup unavailable: %d\n",
-+					    ds_ret);
-+		}
- 	}
- 
- 	if (ab->hw_params->vdev_start_delay &&
-@@ -7418,7 +7432,7 @@ static void ath12k_mac_ml_station_remove(struct ath12k_vif *ahvif,
+@@ -7418,7 +7426,7 @@ static void ath12k_mac_ml_station_remove(struct ath12k_vif *ahvif,
  	bool is_recovery = false;
  	unsigned long links;
  	struct ath12k *ar;
@@ -655,7 +631,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	u8 link_id;
  
  	lockdep_assert_wiphy(ah->hw->wiphy);
-@@ -7442,16 +7456,27 @@ static void ath12k_mac_ml_station_remove(struct ath12k_vif *ahvif,
+@@ -7442,16 +7450,27 @@ static void ath12k_mac_ml_station_remove(struct ath12k_vif *ahvif,
  	for_each_set_bit(link_id, &links, IEEE80211_MLD_MAX_NUM_LINKS) {
  		arvif = wiphy_dereference(ah->hw->wiphy, ahvif->link[link_id]);
  		arsta = wiphy_dereference(ah->hw->wiphy, ahsta->link[link_id]);
@@ -690,7 +666,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  
  		ath12k_mac_free_unassign_link_sta(ah, ahsta, link_id);
  	}
-@@ -7537,6 +7562,13 @@ static int ath12k_mac_handle_link_sta_state(struct ieee80211_hw *hw,
+@@ -7537,6 +7556,13 @@ static int ath12k_mac_handle_link_sta_state(struct ieee80211_hw *hw,
  				    arsta->addr);
  			goto exit;
  		}
@@ -704,7 +680,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  
  		if (ath12k_wmi_supports_6ghz_cc_ext(ar) &&
  		    arvif->ahvif->vdev_type == WMI_VDEV_TYPE_STA) {
-@@ -7553,6 +7585,8 @@ static int ath12k_mac_handle_link_sta_state(struct ieee80211_hw *hw,
+@@ -7553,6 +7579,8 @@ static int ath12k_mac_handle_link_sta_state(struct ieee80211_hw *hw,
  	 */
  	} else if (old_state == IEEE80211_STA_AUTHORIZED &&
  		   new_state == IEEE80211_STA_ASSOC) {
@@ -713,7 +689,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  		ath12k_mac_station_unauthorize(ar, arvif, arsta);
  
  	/* IEEE80211_STA_ASSOC -> IEEE80211_STA_AUTH: disassoc peer connected to
-@@ -11169,11 +11203,15 @@ static int ath12k_mac_vdev_delete(struct ath12k *ar, struct ath12k_link_vif *arv
+@@ -11169,11 +11197,15 @@ static int ath12k_mac_vdev_delete(struct ath12k *ar, struct ath12k_link_vif *arv
  	struct ath12k_base *ab = ar->ab;
  	unsigned long time_left;
  	int ret = 0;
@@ -729,7 +705,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	if (test_bit(ATH12K_FLAG_RECOVERY, &ab->dev_flags) &&
  	    list_empty(&arvif->list))
  		goto err_vdev_del;
-@@ -11203,8 +11241,12 @@ static int ath12k_mac_vdev_delete(struct ath12k *ar, struct ath12k_link_vif *arv
+@@ -11203,8 +11235,12 @@ static int ath12k_mac_vdev_delete(struct ath12k *ar, struct ath12k_link_vif *arv
  
  	ath12k_dbg(ab, ATH12K_DBG_MAC, "vdev %pM deleted, vdev_id %d\n",
  		   vif->addr, arvif->vdev_id);
@@ -742,7 +718,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	spin_lock_bh(&ar->data_lock);
  	if (!list_empty(&arvif->list))
  		list_del_init(&arvif->list);
-@@ -15276,10 +15318,12 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
+@@ -15276,10 +15312,12 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
  	ieee80211_hw_set(hw, REPORTS_LOW_ACK);
  	ieee80211_hw_set(hw, NO_VIRTUAL_MONITOR);
  
@@ -757,7 +733,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  
  	if (cap->nss_ratio_enabled)
  		ieee80211_hw_set(hw, SUPPORTS_VHT_EXT_NSS_BW);
-@@ -15541,6 +15585,7 @@ static void ath12k_mac_setup(struct ath12k *ar)
+@@ -15541,6 +15579,7 @@ static void ath12k_mac_setup(struct ath12k *ar)
  	init_completion(&ar->scan.completed);
  	init_completion(&ar->scan.on_channel);
  	init_completion(&ar->mlo_setup_done);
@@ -765,7 +741,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	init_completion(&ar->completed_11d_scan);
  	init_completion(&ar->regd_update_completed);
  	init_completion(&ar->thermal.wmi_sync);
-@@ -15647,8 +15692,12 @@ static int __ath12k_mac_mlo_teardown(struct ath12k *ar)
+@@ -15647,8 +15686,12 @@ static int __ath12k_mac_mlo_teardown(struct ath12k *ar)
  	if (num_link == 0)
  		return 0;
  
@@ -778,7 +754,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  		ath12k_warn(ab, "failed to send MLO teardown WMI command for pdev %d: %d\n",
  			    ar->pdev_idx, ret);
  		return ret;
-@@ -15705,20 +15754,42 @@ void ath12k_mac_mlo_teardown(struct ath12k_hw_group *ag)
+@@ -15705,20 +15748,42 @@ void ath12k_mac_mlo_teardown(struct ath12k_hw_group *ag)
  {
  	struct ath12k_hw *ah;
  	struct ath12k *ar;
@@ -967,7 +943,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	if (dp->hw_params->ring_mask->tx[grp_id]) {
  		i = fls(dp->hw_params->ring_mask->tx[grp_id]) - 1;
  		ath12k_wifi7_dp_tx_completion_handler(dp, i);
-@@ -146,6 +155,14 @@ done:
+@@ -146,6 +155,13 @@ done:
  }
  
  static struct ath12k_dp_arch_ops ath12k_wifi7_dp_arch_ops = {
@@ -976,13 +952,12 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	.ds_stop = ath12k_wifi7_ds_stop,
 +	.ds_dma_stopped = ath12k_wifi7_ds_dma_stopped,
 +	.ds_quarantine = ath12k_wifi7_ds_quarantine,
-+	.ds_peer_setup = ath12k_wifi7_ds_peer_setup,
 +	.ds_sta_state = ath12k_wifi7_ds_sta_state,
 +	.ds_vif_remove = ath12k_wifi7_ds_vif_remove,
  	.service_srng = ath12k_wifi7_dp_service_srng,
  	.tx_get_vdev_bank_config = ath12k_wifi7_dp_tx_get_vdev_bank_config,
  	.reo_cmd_send = ath12k_wifi7_dp_reo_cmd_send,
-@@ -181,10 +198,23 @@ struct ath12k_dp *ath12k_wifi7_dp_device_alloc(struct ath12k_base *ab)
+@@ -181,10 +197,23 @@ struct ath12k_dp *ath12k_wifi7_dp_device_alloc(struct ath12k_base *ab)
  	INIT_LIST_HEAD(&dp->reoq_quarantine_list);
  	spin_lock_init(&dp->reoq_quarantine_lock);
  
@@ -1221,7 +1196,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	s->reg_start[1] = HAL_SEQ_WCSS_UMAC_TCL_REG + HAL_TCL1_RING_HP;
 --- /dev/null
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
-@@ -0,0 +1,1530 @@
+@@ -0,0 +1,1308 @@
 +// SPDX-License-Identifier: BSD-3-Clause-Clear
 +/*
 + * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
@@ -1255,28 +1230,10 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +module_param_named(ppe_ds, ath12k_ppe_ds, bool, 0444);
 +MODULE_PARM_DESC(ppe_ds, "Enable PPE Direct Switch on QCN9274");
 +
-+bool ath12k_wifi7_ds_hw1_compat(struct ath12k_base *ab)
-+{
-+	return ab->hw_rev == ATH12K_HW_QCN9274_HW10 &&
-+	       ab->qmi.target.fw_version == 0x1003009f &&
-+	       strstr(ab->qmi.target.fw_build_id, "WBE.1.0.r4-00159");
-+}
-+
-+/* Only select compatible RX settings after successful DS registration.
-+ * Provider availability is probed by ds_setup in process context; transport
-+ * callbacks must never call that mutex-taking API.
-+ */
-+bool ath12k_wifi7_ds_hw1_registered(struct ath12k_base *ab)
-+{
-+	return ath12k_wifi7_ds_hw1_compat(ab) &&
-+	       READ_ONCE(ath12k_ab_to_dp(ab)->ds);
-+}
-+
 +#define ATH12K_DS_RING_ENTRIES 1024
 +#define ATH12K_DS_BUFFER_COUNT 2048
 +#define ATH12K_DS_BUFFER_SIZE 2048
 +#define ATH12K_DS_VP_COUNT 8
-+#define ATH12K_DS_REPAIR_BUDGET 128
 +#define ATH12K_DS_VP_TABLE 0x00a44194
 +
 +enum ath12k_ds_fallback {
@@ -1341,16 +1298,12 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	 */
 +	u16 rx_cookie_page;
 +	u8 rx_cookie_device;
-+	u16 hw1_reo;
 +	u32 buffer_count;
 +	u32 reo_map[ATH12K_MAX_DEVICES];
 +	unsigned long reo_mapped;
 +	bool tcl_ready, reo_ready, complete_ready;
 +	bool stopped, faulted, started;
 +	bool quarantined;
-+	bool hw1_compat, hw1_pending;
-+	u64 hw1_batches, hw1_scanned, hw1_repaired, hw1_yields;
-+	u32 hw1_max_batch;
 +	int stop_control_error;
 +	unsigned long fault_flags;
 +	atomic64_t tx_completed, rx_recycled, bad_cookie, tx_exception;
@@ -1395,7 +1348,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +				       ath12k_ds_srng(ds, &ds->tcl), tcl);
 +	ath12k_wifi7_hal_ds_set_indices(ds->dp->ab,
 +				       ath12k_ds_srng(ds, &ds->reo), reo);
-+	ds->hw1_reo = reo;
 +	return 0;
 +}
 +
@@ -1416,19 +1368,12 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	return ath12k_ds_read_index(srng, srng->u.src_ring.tp_addr);
 +}
 +
-+static u16 ath12k_ds_hw1_source(struct ath12k_ds *ds, struct hal_srng *srng,
-+				u16 producer);
-+
 +static u16 ath12k_ds_reo_prod(void *priv)
 +{
 +	struct ath12k_ds *ds = priv;
 +	struct hal_srng *srng = ath12k_ds_srng(ds, &ds->reo);
-+	u16 producer;
 +
-+	producer = ath12k_ds_read_index(srng, srng->u.dst_ring.hp_addr);
-+	if (producer != U16_MAX)
-+		producer = ath12k_ds_hw1_source(ds, srng, producer);
-+	return producer;
++	return ath12k_ds_read_index(srng, srng->u.dst_ring.hp_addr);
 +}
 +
 +static void ath12k_ds_tcl_prod(void *priv, u16 index)
@@ -1527,171 +1472,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	return NULL;
 +}
 +
-+/* Called with rx_lock held; never retain a datapath peer beyond dp_lock. */
-+static int ath12k_ds_hw1_peer_vp(struct ath12k_ds *ds, struct ath12k_dp *owner,
-+				 const struct rx_msdu_end_qcn9274 *msdu)
-+{
-+	struct ath12k_dp_link_peer *link;
-+	struct ath12k_ds_peer *peer;
-+	struct ath12k_ds_vp *vp;
-+	u16 peer_id = le16_to_cpu(msdu->sa_sw_peer_id);
-+	u8 source[ETH_ALEN] __aligned(2);
-+	int vdev = -1, port = -1, i;
-+
-+	if (owner->peer_metadata_ver != ATH12K_PEER_METADATA_V1 ||
-+	    peer_id != le32_get_bits(msdu->peer_meta_data,
-+				    RX_MPDU_DESC_META_DATA_V1_PEER_ID))
-+		return -ENOENT;
-+	put_unaligned_be32(le32_to_cpu(msdu->sa_47_16), source);
-+	put_unaligned_be16(le16_to_cpu(msdu->sa_15_0), source + 4);
-+	if (!is_valid_ether_addr(source))
-+		return -ENOENT;
-+	spin_lock(&owner->dp_lock);
-+	link = ath12k_dp_link_peer_find_by_addr(owner, source);
-+	if (link && link->peer_id == peer_id && link->sta &&
-+	    READ_ONCE(link->is_authorized) && !link->mlo)
-+		vdev = link->vdev_id;
-+	spin_unlock(&owner->dp_lock);
-+	if (vdev < 0)
-+		return -ENOENT;
-+
-+	spin_lock(&ds->peer_lock);
-+	hash_for_each_possible(ds->peer_vps, peer, hash,
-+			       ether_addr_to_u64(source)) {
-+		if (peer->ar->ab != owner->ab || peer->vdev != vdev ||
-+		    !READ_ONCE(peer->enabled) || !READ_ONCE(peer->authorized) ||
-+		    !ether_addr_equal(peer->addr, source))
-+			continue;
-+		for (i = 0; i < ATH12K_DS_VP_COUNT; i++) {
-+			vp = &ds->vps[i];
-+			if (READ_ONCE(vp->vif) == peer->vif &&
-+			    READ_ONCE(vp->direct) && !READ_ONCE(vp->closing)) {
-+				port = READ_ONCE(vp->port);
-+				break;
-+			}
-+		}
-+		break;
-+	}
-+	spin_unlock(&ds->peer_lock);
-+	return port >= 64 && port <= 255 ? port : -ENOENT;
-+}
-+
-+/* Old HW1 firmware supplies valid peer/header metadata but zero EDMA source
-+ * information. Resolve its source from the current authorized peer before
-+ * publishing the producer to PPE. Packet payloads remain DMA mapped.
-+ */
-+static u16 ath12k_ds_hw1_source(struct ath12k_ds *ds, struct hal_srng *srng,
-+				u16 producer)
-+{
-+	struct ath12k_rx_desc_info *rx;
-+	struct ath12k_dp *owner;
-+	struct rx_msdu_end_qcn9274 *msdu;
-+	struct hal_rx_desc *desc;
-+	unsigned long flags;
-+	unsigned int index = ds->hw1_reo, count, repaired = 0;
-+	unsigned int size, offset, length;
-+	dma_addr_t paddr;
-+	__le32 *entry;
-+	u32 word4, info5, info6, info13, info14;
-+	u64 cookie;
-+	int port;
-+	bool failed = false;
-+
-+	if (!ds->hw1_compat) {
-+		ds->hw1_reo = producer;
-+		return producer;
-+	}
-+	if (READ_ONCE(ds->faulted) || READ_ONCE(ds->stopped))
-+		return ds->hw1_reo;
-+
-+	dma_rmb();
-+	spin_lock_irqsave(&ds->rx_lock, flags);
-+	for (count = 0; index != producer &&
-+	     count < min_t(u32, srng->num_entries, ATH12K_DS_REPAIR_BUDGET);
-+	     count++, index = (index + 1) % srng->num_entries) {
-+		entry = (void *)(srng->ring_base_vaddr + index * srng->entry_size);
-+		word4 = le32_to_cpu(READ_ONCE(entry[4]));
-+		if (word4 & 0xffff)
-+			continue;
-+		cookie = le32_to_cpu(entry[2]) | (u64)le32_to_cpu(entry[3]) << 32;
-+		rx = ath12k_ds_rx_cookie(ds, cookie, &owner);
-+		if (!rx || rx->magic != ATH12K_DP_RX_DESC_MAGIC ||
-+		    !rx->in_use || !rx->skb || rx->ds_pending ||
-+		    rx->device_id != owner->ab->device_id ||
-+		    !ATH12K_SKB_RXCB(rx->skb)->dma_bidir) {
-+			failed = true;
-+			break;
-+		}
-+		paddr = ATH12K_SKB_RXCB(rx->skb)->paddr;
-+		size = skb_end_pointer(rx->skb) - rx->skb->data;
-+		offset = le32_to_cpu(entry[6]) & 0xffff;
-+		length = le32_to_cpu(entry[5]) & 0xffff;
-+		if (paddr != le32_to_cpu(entry[0]) ||
-+		    size < sizeof(desc->u.qcn9274) || offset < sizeof(desc->u.qcn9274) ||
-+		    offset > size || length < ETH_HLEN || length > size - offset) {
-+			failed = true;
-+			break;
-+		}
-+		dma_sync_single_for_cpu(owner->dev, paddr, size, DMA_BIDIRECTIONAL);
-+		desc = (void *)rx->skb->data;
-+		/* MPDU_START can be absent on A-MSDU continuation buffers.
-+		 * RX_MSDU_END is present on every completed MSDU, including the
-+		 * source address and peer identity required for source routing.
-+		 */
-+		msdu = &desc->u.qcn9274.msdu_end;
-+		info5 = le16_to_cpu(msdu->info5);
-+		info6 = le32_to_cpu(msdu->info6);
-+		info13 = le32_to_cpu(msdu->info13);
-+		info14 = le32_to_cpu(msdu->info14);
-+		if (!(info14 & RX_MSDU_END_INFO14_MSDU_DONE) ||
-+		    !(info5 & RX_MSDU_END_INFO5_SA_IS_VALID) ||
-+		    (info5 & RX_MSDU_END_INFO5_SA_IDX_TIMEOUT) ||
-+		    !(info6 & RX_MSDU_END_INFO6_USE_PPE) ||
-+		    (info6 & (RX_MSDU_END_INFO6_MSDU_DROP |
-+			 RX_MSDU_END_INFO6_FRAGMENT_FLAG)) ||
-+		    (info13 & (RX_MSDU_END_INFO13_SA_IDX_INVALID |
-+			  RX_MSDU_END_INFO13_MGMT_TYPE | RX_MSDU_END_INFO13_CTRL_TYPE |
-+			  RX_MSDU_END_INFO13_A_MSDU_ERROR | RX_MSDU_END_INFO13_OVERFLOW_ERR |
-+			  RX_MSDU_END_INFO13_MSDU_LEN_ERR | RX_MSDU_END_INFO13_AMSDU_ADDR_MISMATCH |
-+			  RX_MSDU_END_INFO13_BUFFER_FRAGMENT | RX_MSDU_END_INFO13_MPDU_LEN_ERR |
-+			  RX_MSDU_END_INFO13_TKIP_MIC_ERR | RX_MSDU_END_INFO13_DECRYPT_ERR |
-+			  RX_MSDU_END_INFO13_UNDECRYPT_FRAME_ERR | RX_MSDU_END_INFO13_FCS_ERR)) ||
-+		    (FIELD_GET(RX_MSDU_END_INFO14_DECRYPT_STATUS_CODE, info14) !=
-+		     RX_DESC_DECRYPT_STATUS_CODE_OK &&
-+		     (FIELD_GET(RX_MSDU_END_INFO14_DECRYPT_STATUS_CODE, info14) !=
-+		      RX_DESC_DECRYPT_STATUS_CODE_UNPROTECTED_FRAME ||
-+		      (info13 & RX_MSDU_END_INFO13_ENCRYPT_REQUIRED)))) {
-+			port = -EINVAL;
-+		} else {
-+			port = ath12k_ds_hw1_peer_vp(ds, owner, msdu);
-+		}
-+		dma_sync_single_for_device(owner->dev, paddr, size, DMA_BIDIRECTIONAL);
-+		if (port < 0) {
-+			failed = true;
-+			break;
-+		}
-+		WRITE_ONCE(entry[4], cpu_to_le32(word4 | 0x2000 | port));
-+		repaired++;
-+	}
-+	/* Publish only the validated prefix. A rejected descriptor and all
-+	 * following entries stay withheld while fault_work restores CPU RX.
-+	 * Freeze this virtual producer so the PPE provider can drain the
-+	 * already published prefix without consuming untrusted source data.
-+	 */
-+	ds->hw1_reo = index;
-+	WRITE_ONCE(ds->hw1_pending, index != producer && !failed);
-+	ds->hw1_batches++;
-+	ds->hw1_scanned += count;
-+	ds->hw1_repaired += repaired;
-+	ds->hw1_max_batch = max_t(u32, ds->hw1_max_batch, count);
-+	ds->hw1_yields += READ_ONCE(ds->hw1_pending);
-+	dma_wmb();
-+	spin_unlock_irqrestore(&ds->rx_lock, flags);
-+	if (failed)
-+		ath12k_ds_fault(ds);
-+	return index;
-+}
-+
 +static void ath12k_ds_flush_rx(struct ath12k_ds *ds)
 +{
 +	struct ath12k_rx_desc_info *rx;
@@ -1766,15 +1546,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	ath12k_ds_fault(priv);
 +}
 +
-+static bool ath12k_ds_more_reo(void *priv)
-+{
-+	struct ath12k_ds *ds = priv;
-+
-+	return READ_ONCE(ds->hw1_pending);
-+}
-+
 +static const struct qcom_ppe_ds_ops ath12k_ds_ops = {
-+	.more_reo = ath12k_ds_more_reo,
 +	.set_start_indices = ath12k_ds_start_indices,
 +	.get_tcl_cons = ath12k_ds_tcl_cons,
 +	.set_tcl_prod = ath12k_ds_tcl_prod,
@@ -1804,10 +1576,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +		   READ_ONCE(ds->quarantined), ds->stop_control_error);
 +	seq_printf(seq, "route_direct:%llu route_cpu:%llu\n",
 +		   ds->route_direct, ds->route_cpu);
-+	seq_printf(seq, "hw1_repair batches:%llu scanned:%llu repaired:%llu yields:%llu max_batch:%u pending:%u\n",
-+		   READ_ONCE(ds->hw1_batches), READ_ONCE(ds->hw1_scanned),
-+		   READ_ONCE(ds->hw1_repaired), READ_ONCE(ds->hw1_yields),
-+		   READ_ONCE(ds->hw1_max_batch), READ_ONCE(ds->hw1_pending));
 +	seq_puts(seq, "fallback_events");
 +	for (i = 1; i < ATH12K_DS_FALLBACK_MAX; i++)
 +		seq_printf(seq, " %s:%llu", ath12k_ds_fallback_names[i],
@@ -2350,14 +2118,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	return ret;
 +}
 +
-+int ath12k_wifi7_ds_peer_setup(struct ath12k *ar, struct ath12k_link_vif *arvif,
-+			       struct ath12k_link_sta *arsta)
-+{
-+	if (!ath12k_wifi7_ds_hw1_compat(ar->ab))
-+		return 0;
-+	return ath12k_ds_peer_update(ar, arvif, arsta, false);
-+}
-+
 +int ath12k_wifi7_ds_sta_state(struct ath12k *ar,
 +			      struct ath12k_link_vif *arvif,
 +			      struct ath12k_link_sta *arsta, bool enable)
@@ -2682,13 +2442,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +
 +	if (!ath12k_ppe_ds || !qcom_ppe_ds_available())
 +		return 0;
-+	if (dp->ab->hw_rev != ATH12K_HW_QCN9274_HW10 &&
-+	    dp->ab->hw_rev != ATH12K_HW_QCN9274_HW20)
-+		return 0;
-+	/* Unknown HW1 firmware and raw RX keep the ordinary CPU datapath. */
-+	if (dp->ab->hw_rev == ATH12K_HW_QCN9274_HW10 &&
-+	    (!ath12k_wifi7_ds_hw1_compat(dp->ab) ||
-+	     test_bit(ATH12K_FLAG_RAW_MODE, &dp->ab->dev_flags)))
++	if (dp->ab->hw_rev != ATH12K_HW_QCN9274_HW20)
 +		return 0;
 +
 +	dp->ds_rx_bidir = true;
@@ -2700,7 +2454,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	spin_lock_init(&ds->peer_lock);
 +	INIT_LIST_HEAD(&ds->peers);
 +	hash_init(ds->peer_vps);
-+	ds->hw1_compat = ath12k_wifi7_ds_hw1_compat(dp->ab);
 +	INIT_WORK(&ds->fault_work, ath12k_ds_fault_work);
 +	spin_lock_init(&ds->tx_lock);
 +	spin_lock_init(&ds->rx_lock);
@@ -2754,7 +2507,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +}
 --- /dev/null
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,70 @@
 +/* SPDX-License-Identifier: BSD-3-Clause-Clear */
 +#ifndef ATH12K_WIFI7_PPE_DS_H
 +#define ATH12K_WIFI7_PPE_DS_H
@@ -2768,8 +2521,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +struct ath12k_sta;
 +
 +#ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
-+bool ath12k_wifi7_ds_hw1_compat(struct ath12k_base *ab);
-+bool ath12k_wifi7_ds_hw1_registered(struct ath12k_base *ab);
 +void ath12k_wifi7_hal_ds_set_indices(struct ath12k_base *ab,
 +				    struct hal_srng *srng, u16 index);
 +void ath12k_wifi7_hal_ds_disable(struct ath12k_base *ab, struct hal_srng *srng);
@@ -2778,24 +2529,12 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +void ath12k_wifi7_ds_quarantine(struct ath12k_dp *dp);
 +void ath12k_wifi7_ds_vif_remove(struct ath12k_link_vif *arvif,
 +			       bool before, bool deleted);
-+int ath12k_wifi7_ds_peer_setup(struct ath12k *ar, struct ath12k_link_vif *arvif,
-+			       struct ath12k_link_sta *arsta);
 +int ath12k_wifi7_ds_sta_state(struct ath12k *ar, struct ath12k_link_vif *arvif,
 +			     struct ath12k_link_sta *arsta, bool enable);
 +int ath12k_wifi7_ds_setup(struct ath12k_dp *dp);
 +int ath12k_wifi7_ds_cleanup(struct ath12k_dp *dp);
 +int ath12k_wifi7_ds_service(struct ath12k_dp *dp, int budget);
 +#else
-+static inline bool ath12k_wifi7_ds_hw1_compat(struct ath12k_base *ab)
-+{
-+	return false;
-+}
-+
-+static inline bool ath12k_wifi7_ds_hw1_registered(struct ath12k_base *ab)
-+{
-+	return false;
-+}
-+
 +static inline void ath12k_wifi7_ds_vif_remove(struct ath12k_link_vif *arvif,
 +					    bool before, bool deleted)
 +{
@@ -2822,13 +2561,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +	return 0;
 +}
 +
-+static inline int ath12k_wifi7_ds_peer_setup(struct ath12k *ar,
-+					     struct ath12k_link_vif *arvif,
-+					     struct ath12k_link_sta *arsta)
-+{
-+	return 0;
-+}
-+
 +static inline int ath12k_wifi7_ds_setup(struct ath12k_dp *dp)
 +{
 +	return 0;
@@ -2846,34 +2578,6 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +#endif
 +
 +#endif
---- a/drivers/net/wireless/ath/ath12k/wifi7/wmi.c
-+++ b/drivers/net/wireless/ath/ath12k/wifi7/wmi.c
-@@ -5,6 +5,7 @@
-  */
- 
- #include "../core.h"
-+#include "ppe_ds.h"
- #include "wmi.h"
- 
- void ath12k_wifi7_wmi_init_qcn9274(struct ath12k_base *ab,
-@@ -26,6 +27,8 @@ void ath12k_wifi7_wmi_init_qcn9274(struct ath12k_base *ab,
- 
- 	if (test_bit(ATH12K_FLAG_RAW_MODE, &ab->dev_flags))
- 		config->rx_decap_mode = TARGET_DECAP_MODE_RAW;
-+	else if (ath12k_wifi7_ds_hw1_registered(ab))
-+		config->rx_decap_mode = TARGET_DECAP_MODE_ETH;
- 	else
- 		config->rx_decap_mode = TARGET_DECAP_MODE_NATIVE_WIFI;
- 
-@@ -56,6 +59,8 @@ void ath12k_wifi7_wmi_init_qcn9274(struct ath12k_base *ab,
- 
- 	if (test_bit(WMI_TLV_SERVICE_PEER_METADATA_V1A_V1B_SUPPORT, ab->wmi_ab.svc_map))
- 		config->peer_metadata_ver = ATH12K_PEER_METADATA_V1B;
-+	else if (ath12k_wifi7_ds_hw1_registered(ab))
-+		config->peer_metadata_ver = ab->wmi_ab.dp_peer_meta_data_ver;
- }
- 
- void ath12k_wifi7_wmi_init_wcn7850(struct ath12k_base *ab,
 --- a/drivers/net/wireless/ath/ath12k/wmi.c
 +++ b/drivers/net/wireless/ath/ath12k/wmi.c
 @@ -760,6 +760,40 @@ static u32 ath12k_wmi_mgmt_get_freq(struct ath12k *ar,
