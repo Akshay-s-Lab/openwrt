@@ -13,13 +13,11 @@ a recycled object for the rest of the association.
 
 Clear the active bit, and free the buffer and its per-peer slot only if
 this call allocated it. The same code is in mainline.
-
-From the netlink-panic investigation (finding NL-2, proposed there as
-patch 148).
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/ath12k/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
-@@ -607,6 +607,7 @@ int ath12k_dp_rx_peer_tid_setup(struct a
+@@ -607,6 +607,7 @@ int ath12k_dp_rx_peer_tid_setup(struct ath12k *ar, const u8 *peer_mac, int vdev_
  	struct ath12k_dp_link_peer *peer;
  	struct ath12k_dp_rx_tid *rx_tid;
  	dma_addr_t paddr_aligned;
@@ -27,7 +25,7 @@ patch 148).
  	int ret;
  
  	spin_lock_bh(&dp->dp_lock);
-@@ -669,6 +670,7 @@ int ath12k_dp_rx_peer_tid_setup(struct a
+@@ -669,6 +670,7 @@ int ath12k_dp_rx_peer_tid_setup(struct ath12k *ar, const u8 *peer_mac, int vdev_
  
  	rx_tid->ba_win_sz = ba_win_sz;
  
@@ -35,7 +33,7 @@ patch 148).
  	ret = ath12k_dp_arch_rx_assign_reoq(dp, peer->dp_peer, rx_tid, ssn, pn_type);
  	if (ret) {
  		spin_unlock_bh(&dp->dp_lock);
-@@ -686,7 +688,18 @@ int ath12k_dp_rx_peer_tid_setup(struct a
+@@ -686,7 +688,18 @@ int ath12k_dp_rx_peer_tid_setup(struct ath12k *ar, const u8 *peer_mac, int vdev_
  	ret = ath12k_dp_prepare_reo_update_elem(dp, peer, rx_tid);
  	if (ret) {
  		ath12k_warn(ab, "failed to alloc update_rxq_list for rx tid %u\n", tid);

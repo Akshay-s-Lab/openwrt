@@ -15,6 +15,7 @@ driver_data). On completion, read it before info->status is cleared
 station has a different generation. Frames without a station (sta_gen
 0) are unchanged.
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
 @@ -133,6 +133,8 @@ struct ath12k_skb_cb {
@@ -39,6 +40,7 @@ station has a different generation. Frames without a station (sta_gen
  	/* MLO links that reported a firmware kickout since kickout_ts.
  	 * Updated with atomic bitops: kickout events of different links can
  	 * come from different devices (different ab->base_lock).
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
 --- a/drivers/net/wireless/ath/ath12k/mac.c
 +++ b/drivers/net/wireless/ath/ath12k/mac.c
 @@ -7881,6 +7881,18 @@ static int ath12k_mac_select_links(struc
@@ -68,6 +70,7 @@ station has a different generation. Frames without a station (sta_gen
  
  		arsta = &ahsta->deflink;
  
+diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
 --- a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
 @@ -499,10 +499,13 @@ ath12k_dp_tx_htt_tx_complete_buf(struct
@@ -132,6 +135,7 @@ station has a different generation. Frames without a station (sta_gen
  	}
  
  	status.sta = peer->sta;
+diff --git a/drivers/net/wireless/ath/ath12k/wifi7/hw.c b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
 --- a/drivers/net/wireless/ath/ath12k/wifi7/hw.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
 @@ -943,6 +943,8 @@ static void ath12k_wifi7_mac_op_tx(struc

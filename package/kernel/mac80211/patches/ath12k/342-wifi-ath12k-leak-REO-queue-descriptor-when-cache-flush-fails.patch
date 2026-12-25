@@ -8,9 +8,10 @@ descriptor in its cache and write it back later, into whatever object
 reuses the memory (kmalloc-2k, shared with netlink sockets). Leak the
 descriptor instead and say so in the (ratelimited) warning.
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/ath12k/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
-@@ -408,9 +408,16 @@ void ath12k_dp_reo_cmd_free(struct ath12
+@@ -408,9 +408,16 @@ void ath12k_dp_reo_cmd_free(struct ath12k_dp *dp, void *ctx,
  {
  	struct ath12k_dp_rx_tid_rxq *rx_tid = ctx;
  

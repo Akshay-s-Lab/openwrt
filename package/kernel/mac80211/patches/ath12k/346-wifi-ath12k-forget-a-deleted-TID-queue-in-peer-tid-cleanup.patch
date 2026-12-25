@@ -23,9 +23,10 @@ After the free, REO writes into a recycled kmalloc-2k object. For each
 TID that was active, clear its active bit and forget both copies of the
 descriptor once it belongs to the delete element.
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/ath12k/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
-@@ -569,11 +569,28 @@ void ath12k_dp_rx_peer_tid_cleanup(struc
+@@ -724,11 +724,28 @@ void ath12k_dp_rx_peer_tid_cleanup(struc
  		return;
  
  	for (i = 0; i <= IEEE80211_NUM_TIDS; i++) {
