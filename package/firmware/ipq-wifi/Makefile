@@ -6,9 +6,9 @@ PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL=$(PROJECT_GIT)/project/firmware/qca-wireless.git
-PKG_SOURCE_DATE:=2026-10-25
-PKG_SOURCE_VERSION:=49ce14c099b16044b7062df54bdabeb495b804ad
-PKG_MIRROR_HASH:=b9c6723021af9267035b7e25762b80c06887a5ea9c524b2649b0b27ea58b121c
+PKG_SOURCE_DATE:=2026-12-23
+PKG_SOURCE_VERSION:=80eebd66f1b910c5ea72a9e29f8dd9b259779b73
+PKG_MIRROR_HASH:=2a8b96438f8d4fd433b9f468dd4563ddf316a143eb37c7e6532ecf569e04bb25
 PKG_FLAGS:=nonshared
 
 include $(INCLUDE_DIR)/package.mk
@@ -32,6 +32,10 @@ ALLWIFIBOARDS:= \
 	alfa-network_ap120c-ax \
 	aliyun_ap8220 \
 	arcadyan_aw1000 \
+	aruba_ap-303 \
+	aruba_ap-303h \
+	aruba_ap-325 \
+	aruba_ap-365 \
 	askey_sbe1v1k \
 	asus_rt-ax89x \
 	avm_fritzbox-4050 \
@@ -55,6 +59,12 @@ ALLWIFIBOARDS:= \
 	iodata_wn-dax3000gr \
 	jdcloud_re-cs-02 \
 	jdcloud_re-ss-01 \
+	jiorouter_ax6000-jidu6111 \
+	jiorouter_ax6000-jidu6411 \
+	jiorouter_ax6000-jidu6611 \
+	jiorouter_ax6000-jidu6711 \
+	jiorouter_ax6000-jidu6811 \
+	jiorouter_ax6000-jidu6911 \
 	link_nn6000 \
 	linksys_homewrk \
 	linksys_mr2000 \
@@ -71,6 +81,7 @@ ALLWIFIBOARDS:= \
 	linksys_mx8500 \
 	linksys_spnmx56 \
 	linksys_whw03 \
+	liteon_wpx8324 \
 	meraki_mr30h \
 	meraki_underdog \
 	meraki_z3 \
@@ -115,6 +126,7 @@ ALLWIFIBOARDS:= \
 	tplink_re700x \
 	tplink_tl-wa1201-v2 \
 	ubnt_u7-pro-xgs \
+	ubnt_unifi-6-pro \
 	ubnt_utr \
 	wallys_dr40x9 \
 	wallys_dr5018s \
@@ -245,13 +257,17 @@ endef
 # 2. Add $(eval $(call generate-ipq-wifi-package,<devicename>,<display name>))
 #
 # Board files should follow this name structure:
-#   board-<devicename>.<qca4019|qca9888|qca9889|qca9984|qca99x0|ipq6018|ipq8074>
+#   board-<devicename>.<qca4019|qca9888|qca9889|qca9984|qca99x0|ipq6018|ipq8074|ipq9574|qcn9074>
 
 $(eval $(call generate-ipq-wifi-package,8devices_kiwi,8devices Kiwi))
 $(eval $(call generate-ipq-wifi-package,8devices_mango,8devices Mango))
 $(eval $(call generate-ipq-wifi-package,alfa-network_ap120c-ax,ALFA Network AP120C-AX))
 $(eval $(call generate-ipq-wifi-package,aliyun_ap8220,Aliyun AP8220))
 $(eval $(call generate-ipq-wifi-package,arcadyan_aw1000,Arcadyan AW1000))
+$(eval $(call generate-ipq-wifi-package,aruba_ap-303,Aruba AP-303))
+$(eval $(call generate-ipq-wifi-package,aruba_ap-303h,Aruba AP-303H))
+$(eval $(call generate-ipq-wifi-package,aruba_ap-325,Aruba AP-325))
+$(eval $(call generate-ipq-wifi-package,aruba_ap-365,Aruba AP-365))
 $(eval $(call generate-ipq-wifi-package,askey_sbe1v1k,Askey SBE1V1K))
 $(eval $(call generate-ipq-wifi-package,asus_rt-ax89x,Asus RT-AX89X))
 $(eval $(call generate-ipq-wifi-package,avm_fritzbox-4050,AVM FRITZ!Box 4050))
@@ -275,6 +291,12 @@ $(eval $(call generate-ipq-wifi-package,ignitenet_ss-w2-ac2600,Ignitenet SS-W2-A
 $(eval $(call generate-ipq-wifi-package,iodata_wn-dax3000gr,I-O DATA WN-DAX3000GR))
 $(eval $(call generate-ipq-wifi-package,jdcloud_re-cs-02,JDCloud RE-CS-02))
 $(eval $(call generate-ipq-wifi-package,jdcloud_re-ss-01,JDCloud RE-SS-01))
+$(eval $(call generate-ipq-wifi-package,jiorouter_ax6000-jidu6111,JioRouter AX6000 JIDU6111))
+$(eval $(call generate-ipq-wifi-package,jiorouter_ax6000-jidu6411,JioRouter AX6000 JIDU6411))
+$(eval $(call generate-ipq-wifi-package,jiorouter_ax6000-jidu6611,JioRouter AX6000 JIDU6611))
+$(eval $(call generate-ipq-wifi-package,jiorouter_ax6000-jidu6711,JioRouter AX6000 JIDU6711))
+$(eval $(call generate-ipq-wifi-package,jiorouter_ax6000-jidu6811,JioRouter AX6000 JIDU6811))
+$(eval $(call generate-ipq-wifi-package,jiorouter_ax6000-jidu6911,JioRouter AX6000 JIDU6911))
 $(eval $(call generate-ipq-wifi-package,link_nn6000,Link NN6000))
 $(eval $(call generate-ipq-wifi-package,linksys_homewrk,Linksys HomeWRK))
 $(eval $(call generate-ipq-wifi-package,linksys_mr2000,Linksys MR2000))
@@ -291,6 +313,7 @@ $(eval $(call generate-ipq-wifi-package,linksys_mx6200,Linksys MX6200))
 $(eval $(call generate-ipq-wifi-package,linksys_mx8500,Linksys MX8500))
 $(eval $(call generate-ipq-wifi-package,linksys_spnmx56,Linksys SPNMX56))
 $(eval $(call generate-ipq-wifi-package,linksys_whw03,Linksys WHW03))
+$(eval $(call generate-ipq-wifi-package,liteon_wpx8324,Lite-On WPX8324))
 $(eval $(call generate-ipq-wifi-package,meraki_mr30h,Meraki MR30H))
 $(eval $(call generate-ipq-wifi-package,meraki_underdog,Meraki underdog))
 $(eval $(call generate-ipq-wifi-package,meraki_z3,Meraki Z3))
@@ -335,6 +358,7 @@ $(eval $(call generate-ipq-wifi-package,tplink_eap660hd-v1,TP-Link EAP660 HD v1)
 $(eval $(call generate-ipq-wifi-package,tplink_re700x,TP-Link RE700X))
 $(eval $(call generate-ipq-wifi-package,tplink_tl-wa1201-v2,TP-Link TL-WA1201 V2))
 $(eval $(call generate-ipq-wifi-package,ubnt_u7-pro-xgs,Ubiquiti UniFi 7 Pro XGS))
+$(eval $(call generate-ipq-wifi-package,ubnt_unifi-6-pro,Ubiquiti UniFi 6 Pro))
 $(eval $(call generate-ipq-wifi-package,ubnt_utr,Ubiquiti UniFi Travel Router))
 $(eval $(call generate-ipq-wifi-package,wallys_dr40x9,Wallys DR40X9))
 $(eval $(call generate-ipq-wifi-package,wallys_dr5018s,Wallys DR5018S))

@@ -1,0 +1,261 @@
+From 49a8e00e0db8ed1030188dbaf8a6a387c0c8b427 Mon Sep 17 00:00:00 2001
+From: Johannes Berg <johannes.berg@intel.com>
+Date: Tue, 13 Oct 2026 14:59:04 +0200
+Subject: [PATCH] wifi: mac80211: replace ieee80211_iter_keys_rcu()
+
+This function is unsafe since we reuse the key->list for
+deletions after RCU removal. Use a spinlock instead to
+protect that, since otherwise we'd have to add a new list
+head for a very uncommon case.
+
+Fixes: ef044763a3ca ("mac80211: add atomic uploaded keys iterator")
+Link: https://patch.msgid.link/20261013150604.e2fda97f779c.Ic15199f800d8a2bbcf4164ccc0e6f4d5aa0eac06@changeid
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+---
+--- a/drivers/net/wireless/intel/iwlwifi/mld/d3.c
++++ b/drivers/net/wireless/intel/iwlwifi/mld/d3.c
+@@ -1049,9 +1049,9 @@ iwl_mld_process_rsc_notification(struct iwl_mld *mld,
+ 	};
+ 
+ 	/* Iterate through all active keys and update RSC */
+-	ieee80211_iter_keys_rcu(mld->hw, vif,
+-				iwl_mld_rsc_update_key_iter,
+-				&iter_data);
++	ieee80211_iter_keys_atomic(mld->hw, vif,
++				   iwl_mld_rsc_update_key_iter,
++				   &iter_data);
+ }
+ 
+ static void
+--- a/drivers/net/wireless/intel/iwlwifi/mvm/ops.c
++++ b/drivers/net/wireless/intel/iwlwifi/mvm/ops.c
+@@ -986,9 +986,7 @@ static void iwl_mvm_frob_txf(void *ctx, void *buf, size_t buflen)
+ 	if (iwl_mvm_has_new_tx_api(mvm))
+ 		return;
+ 
+-	rcu_read_lock();
+-	ieee80211_iter_keys_rcu(mvm->hw, NULL, iwl_mvm_frob_txf_key_iter, &txf);
+-	rcu_read_unlock();
++	ieee80211_iter_keys_atomic(mvm->hw, NULL, iwl_mvm_frob_txf_key_iter, &txf);
+ }
+ 
+ static void iwl_mvm_frob_hcmd(void *ctx, void *hcmd, size_t len)
+--- a/drivers/net/wireless/mediatek/mt76/mt76x02_mmio.c
++++ b/drivers/net/wireless/mediatek/mt76/mt76x02_mmio.c
+@@ -398,9 +398,7 @@ static void mt76x02_reset_state(struct mt76x02_dev *dev)
+ 
+ 	clear_bit(MT76_STATE_RUNNING, &dev->mphy.state);
+ 
+-	rcu_read_lock();
+-	ieee80211_iter_keys_rcu(dev->mt76.hw, NULL, mt76x02_key_sync, NULL);
+-	rcu_read_unlock();
++	ieee80211_iter_keys_atomic(dev->mt76.hw, NULL, mt76x02_key_sync, NULL);
+ 
+ 	for (i = 0; i < MT76x02_N_WCIDS; i++) {
+ 		struct ieee80211_sta *sta;
+--- a/drivers/net/wireless/realtek/rtw88/main.c
++++ b/drivers/net/wireless/realtek/rtw88/main.c
+@@ -662,9 +662,7 @@ free:
+ 
+ 	WARN(1, "firmware crash, start reset and recover\n");
+ 
+-	rcu_read_lock();
+-	rtw_iterate_keys_rcu(rtwdev, NULL, rtw_reset_key_iter, rtwdev);
+-	rcu_read_unlock();
++	rtw_iterate_keys_atomic(rtwdev, NULL, rtw_reset_key_iter, rtwdev);
+ 	rtw_iterate_stas_atomic(rtwdev, rtw_reset_sta_iter, rtwdev);
+ 	rtw_iterate_vifs_atomic(rtwdev, rtw_reset_vif_iter, rtwdev);
+ 	bitmap_zero(rtwdev->hw_port, RTW_PORT_NUM);
+--- a/drivers/net/wireless/realtek/rtw88/util.h
++++ b/drivers/net/wireless/realtek/rtw88/util.h
+@@ -14,8 +14,8 @@ struct rtw_dev;
+ 	ieee80211_iterate_stations_atomic(rtwdev->hw, iterator, data)
+ #define rtw_iterate_keys(rtwdev, vif, iterator, data)			       \
+ 	ieee80211_iter_keys(rtwdev->hw, vif, iterator, data)
+-#define rtw_iterate_keys_rcu(rtwdev, vif, iterator, data)		       \
+-	ieee80211_iter_keys_rcu((rtwdev)->hw, vif, iterator, data)
++#define rtw_iterate_keys_atomic(rtwdev, vif, iterator, data)		       \
++	ieee80211_iter_keys_atomic((rtwdev)->hw, vif, iterator, data)
+ 
+ void rtw_iterate_vifs(struct rtw_dev *rtwdev,
+ 		      void (*iterator)(void *data, struct ieee80211_vif *vif),
+--- a/include/net/mac80211.h
++++ b/include/net/mac80211.h
+@@ -7438,7 +7438,7 @@ void ieee80211_iter_keys(struct ieee80211_hw *hw,
+ 			 void *iter_data);
+ 
+ /**
+- * ieee80211_iter_keys_rcu - iterate keys programmed into the device
++ * ieee80211_iter_keys_atomic - iterate keys programmed into the device
+  * @hw: pointer obtained from ieee80211_alloc_hw()
+  * @vif: virtual interface to iterate, may be %NULL for all
+  * @iter: iterator function that will be called for each key
+@@ -7449,17 +7449,17 @@ void ieee80211_iter_keys(struct ieee80211_hw *hw,
+  * the device. Note that due to locking reasons, keys of station
+  * in removal process will be skipped.
+  *
+- * This function requires being called in an RCU critical section,
+- * and thus iter must be atomic.
++ * This function is atomic, so the iter must be as well. Cannot
++ * be used from hardirq context.
+  */
+-void ieee80211_iter_keys_rcu(struct ieee80211_hw *hw,
+-			     struct ieee80211_vif *vif,
+-			     void (*iter)(struct ieee80211_hw *hw,
+-					  struct ieee80211_vif *vif,
+-					  struct ieee80211_sta *sta,
+-					  struct ieee80211_key_conf *key,
+-					  void *data),
+-			     void *iter_data);
++void ieee80211_iter_keys_atomic(struct ieee80211_hw *hw,
++				struct ieee80211_vif *vif,
++				void (*iter)(struct ieee80211_hw *hw,
++					     struct ieee80211_vif *vif,
++					     struct ieee80211_sta *sta,
++					     struct ieee80211_key_conf *key,
++					     void *data),
++				void *iter_data);
+ 
+ /**
+  * ieee80211_iter_chan_contexts_atomic - iterate channel contexts
+--- a/net/mac80211/ieee80211_i.h
++++ b/net/mac80211/ieee80211_i.h
+@@ -1716,6 +1716,9 @@ struct ieee80211_local {
+ 	/* protects the aggregated multicast list and filter calls */
+ 	spinlock_t filter_lock;
+ 
++	/* protects atomic iteration of each sdata key_list */
++	spinlock_t key_lock;
++
+ 	/* used for uploading changed mc list */
+ 	struct wiphy_work reconfig_filter;
+ 
+--- a/net/mac80211/key.c
++++ b/net/mac80211/key.c
+@@ -526,8 +526,11 @@ static int ieee80211_key_replace(struct ieee80211_sub_if_data *sdata,
+ 	if (ret)
+ 		return ret;
+ 
+-	if (new)
+-		list_add_tail_rcu(&new->list, &sdata->key_list);
++	if (new) {
++		spin_lock_bh(&sdata->local->key_lock);
++		list_add_tail(&new->list, &sdata->key_list);
++		spin_unlock_bh(&sdata->local->key_lock);
++	}
+ 
+ 	if (sta) {
+ 		if (pairwise) {
+@@ -582,8 +585,11 @@ static int ieee80211_key_replace(struct ieee80211_sub_if_data *sdata,
+ 							   new->conf.keyidx);
+ 	}
+ 
+-	if (old)
+-		list_del_rcu(&old->list);
++	if (old) {
++		spin_lock_bh(&sdata->local->key_lock);
++		list_del(&old->list);
++		spin_unlock_bh(&sdata->local->key_lock);
++	}
+ 
+ 	return 0;
+ }
+@@ -789,8 +795,8 @@ static void ieee80211_key_destroy(struct ieee80211_key *key,
+ 		return;
+ 
+ 	/*
+-	 * Synchronize so the TX path and rcu key iterators
+-	 * can no longer be using this key before we free/remove it.
++	 * Synchronize so the TX path can no longer be using this
++	 * key before we free/remove it.
+ 	 */
+ 	synchronize_net();
+ 
+@@ -1052,42 +1058,46 @@ void ieee80211_iter_keys(struct ieee80211_hw *hw,
+ EXPORT_SYMBOL(ieee80211_iter_keys);
+ 
+ static void
+-_ieee80211_iter_keys_rcu(struct ieee80211_hw *hw,
+-			 struct ieee80211_sub_if_data *sdata,
+-			 void (*iter)(struct ieee80211_hw *hw,
+-				      struct ieee80211_vif *vif,
+-				      struct ieee80211_sta *sta,
+-				      struct ieee80211_key_conf *key,
+-				      void *data),
+-			 void *iter_data)
++_ieee80211_iter_keys_atomic(struct ieee80211_hw *hw,
++			    struct ieee80211_sub_if_data *sdata,
++			    void (*iter)(struct ieee80211_hw *hw,
++					 struct ieee80211_vif *vif,
++					 struct ieee80211_sta *sta,
++					 struct ieee80211_key_conf *key,
++					 void *data),
++			    void *iter_data)
+ {
+ 	struct ieee80211_key *key;
+ 
+-	list_for_each_entry_rcu(key, &sdata->key_list, list)
++	list_for_each_entry(key, &sdata->key_list, list)
+ 		ieee80211_key_iter(hw, &sdata->vif, key, iter, iter_data);
+ }
+ 
+-void ieee80211_iter_keys_rcu(struct ieee80211_hw *hw,
+-			     struct ieee80211_vif *vif,
+-			     void (*iter)(struct ieee80211_hw *hw,
+-					  struct ieee80211_vif *vif,
+-					  struct ieee80211_sta *sta,
+-					  struct ieee80211_key_conf *key,
+-					  void *data),
+-			     void *iter_data)
++void ieee80211_iter_keys_atomic(struct ieee80211_hw *hw,
++				struct ieee80211_vif *vif,
++				void (*iter)(struct ieee80211_hw *hw,
++					     struct ieee80211_vif *vif,
++					     struct ieee80211_sta *sta,
++					     struct ieee80211_key_conf *key,
++					     void *data),
++				void *iter_data)
+ {
+ 	struct ieee80211_local *local = hw_to_local(hw);
+ 	struct ieee80211_sub_if_data *sdata;
+ 
++	spin_lock_bh(&local->key_lock);
+ 	if (vif) {
+ 		sdata = vif_to_sdata(vif);
+-		_ieee80211_iter_keys_rcu(hw, sdata, iter, iter_data);
++		_ieee80211_iter_keys_atomic(hw, sdata, iter, iter_data);
+ 	} else {
++		rcu_read_lock();
+ 		list_for_each_entry_rcu(sdata, &local->interfaces, list)
+-			_ieee80211_iter_keys_rcu(hw, sdata, iter, iter_data);
++			_ieee80211_iter_keys_atomic(hw, sdata, iter, iter_data);
++		rcu_read_unlock();
+ 	}
++	spin_unlock_bh(&local->key_lock);
+ }
+-EXPORT_SYMBOL(ieee80211_iter_keys_rcu);
++EXPORT_SYMBOL(ieee80211_iter_keys_atomic);
+ 
+ static void ieee80211_free_keys_iface(struct ieee80211_sub_if_data *sdata,
+ 				      struct list_head *keys)
+--- a/net/mac80211/key.h
++++ b/net/mac80211/key.h
+@@ -61,7 +61,7 @@ struct ieee80211_key {
+ 	struct ieee80211_sub_if_data *sdata;
+ 	struct sta_info *sta;
+ 
+-	/* for sdata list */
++	/* for sdata list - note reuse and local->key_lock locking */
+ 	struct list_head list;
+ 
+ 	/* protected by key mutex */
+--- a/net/mac80211/main.c
++++ b/net/mac80211/main.c
+@@ -985,6 +985,7 @@ struct ieee80211_hw *ieee80211_alloc_hw_nm(size_t priv_data_len,
+ 	spin_lock_init(&local->filter_lock);
+ 	spin_lock_init(&local->rx_path_lock);
+ 	spin_lock_init(&local->queue_stop_reason_lock);
++	spin_lock_init(&local->key_lock);
+ 
+ 	local->aql_txq_limit_bc = IEEE80211_DEFAULT_AQL_TXQ_LIMIT_BC;
+ 	for (i = 0; i < IEEE80211_NUM_ACS; i++) {
