@@ -1,0 +1,101 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 22:00:00 +0530
+Subject: [PATCH] net: ppe: wait for the Direct Switch queues to drain
+
+A change of the queue map does not affect the frames already in a queue. Let
+the Wi-Fi driver wait for them. The queues are shared, so count the frames
+that leave a queue instead of waiting until it is empty.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
+@@ -33,6 +33,7 @@
+ #define PPE_DS_QUEUE_BASE	32
+ #define PPE_DS_QUEUE_PROFILE	9
+ #define PPE_DS_CPU_PORT		0
++#define PPE_DS_DRAIN_RETRIES	200
+ #define PPE_DS_FC_THRESH		(32 | (64 << 12))
+ #define PPE_DS_RXFILL_LOW_IRQ	BIT(0)
+ #define PPE_DS_RXFILL_LOW_SHIFT	3
+@@ -1006,6 +1007,70 @@
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(qcom_ppe_ds_vp_route);
++
++static int ppe_ds_queue_counts(struct qcom_ppe_ds *ds, int queue, u32 *pending, u32 *sent)
++{
++	struct regmap *map = ds->provider->ppe_dev->regmap;
++	int ret;
++
++	ret = regmap_read(map, PPE_AC_UNICAST_QUEUE_CNT_TBL_ADDR +
++			  PPE_AC_UNICAST_QUEUE_CNT_TBL_INC * queue, pending);
++	if (ret)
++		return ret;
++	*pending = FIELD_GET(PPE_AC_UNICAST_QUEUE_CNT_TBL_PEND_CNT, *pending);
++
++	return regmap_read(map, PPE_QUEUE_TX_COUNTER_TBL_ADDR +
++			   PPE_QUEUE_TX_COUNTER_TBL_INC * queue, sent);
++}
++
++static int ppe_ds_queue_drain(struct qcom_ppe_ds *ds)
++{
++	u32 waiting[PPE_DS_QUEUES], start[PPE_DS_QUEUES], pending, sent;
++	int i, ret, retry;
++	bool busy = true;
++
++	for (i = 0; i < PPE_DS_QUEUES; i++) {
++		ret = ppe_ds_queue_counts(ds, ds->queue + i, &waiting[i], &start[i]);
++		if (ret)
++			return ret;
++	}
++	for (retry = 0; busy && retry < PPE_DS_DRAIN_RETRIES; retry++) {
++		usleep_range(1000, 2000);
++		busy = false;
++		for (i = 0; i < PPE_DS_QUEUES; i++) {
++			if (!waiting[i])
++				continue;
++			ret = ppe_ds_queue_counts(ds, ds->queue + i, &pending, &sent);
++			if (ret)
++				return ret;
++			if (!pending || sent - start[i] >= waiting[i])
++				waiting[i] = 0;
++			else
++				busy = true;
++		}
++	}
++
++	return busy ? -ETIMEDOUT : 0;
++}
++
++int qcom_ppe_ds_queue_drain(struct qcom_ppe_ds *ds)
++{
++	int ret = 0;
++
++	mutex_lock(&ds->lock);
++	if (ds->detached) {
++		ret = -ESHUTDOWN;
++	} else if (READ_ONCE(ds->running)) {
++		/* Frames past the lookup but not yet in a queue. */
++		usleep_range(1000, 2000);
++		ret = ppe_ds_queue_drain(ds);
++		/* Frames past the queue but not yet in the ring. */
++		usleep_range(1000, 2000);
++	}
++	mutex_unlock(&ds->lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_ppe_ds_queue_drain);
+ 
+ int qcom_ppe_ds_vp_free(struct qcom_ppe_ds *ds, int vp)
+ {
+--- a/include/linux/soc/qcom/ppe-ds.h
++++ b/include/linux/soc/qcom/ppe-ds.h
+@@ -80,5 +80,7 @@
+ int qcom_ppe_ds_vp_alloc(struct qcom_ppe_ds *ds, struct net_device *dev);
+ int qcom_ppe_ds_vp_route(struct qcom_ppe_ds *ds, int vp, bool direct);
+ int qcom_ppe_ds_vp_free(struct qcom_ppe_ds *ds, int vp);
++/* Wait until the frames now in the queues of the node are in the ring. */
++int qcom_ppe_ds_queue_drain(struct qcom_ppe_ds *ds);
+ 
+ #endif

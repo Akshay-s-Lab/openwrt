@@ -4,13 +4,13 @@ Subject: [PATCH] wifi: ath12k: find every AP VLAN interface
 
 The address of an AP VLAN interface is not always the one of its AP, so the
 check could miss it. Keep new stations on the CPU while the radio has any such
-interface, and apply this to a station that is already known too.
+interface.
 
 Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
 --- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
-@@ -818,13 +818,12 @@
+@@ -828,13 +828,12 @@
  				 arvif->ahvif->link[ahsta->primary_link_id]);
  }
  
@@ -26,7 +26,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  			return true;
  
  	return false;
-@@ -852,7 +851,7 @@
+@@ -862,7 +861,7 @@
  	primary = ath12k_ds_primary_arvif(ar, arvif, ahsta);
  	ds = primary && primary->ar ? ath12k_ab_to_dp(primary->ar->ab)->ds : NULL;
  	fallback = ATH12K_DS_FALLBACK_NONE;
@@ -35,16 +35,3 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  		fallback = ATH12K_DS_FALLBACK_AP_VLAN;
  	if (sta->mlo && !ath12k_ppe_ds_mlo)
  		fallback = ATH12K_DS_FALLBACK_MLO;
-@@ -873,6 +872,12 @@
- 		    peer->vdev == arvif->vdev_id &&
- 		    ether_addr_equal(peer->addr, arsta->addr)) {
- 			peer->authorized |= authorized;
-+			if (fallback && !peer->fallback) {
-+				ds->fallback_events[fallback]++;
-+				peer->fallback = fallback;
-+				ret = ath12k_ds_peer_cpu(ds, peer);
-+				goto unlock;
-+			}
- 			if (authorized && !peer->enabled && !peer->fallback &&
- 			    !fallback) {
- 				port = ath12k_ds_bind_vif(ds, primary);

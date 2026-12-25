@@ -8,7 +8,8 @@ station, and the station may have moved to another network since. Drop the
 frame and count it, as for frames that do not use Direct Switch. The vendor
 driver sends again only for a feature that we do not have.
 
-An echo notification is not the completion of a frame. Skip it.
+An echo notification is not the completion of a frame and has no buffer. Skip
+it before the lookup, which would otherwise stop the transport.
 
 Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
@@ -40,7 +41,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	struct ath12k_ds_vp vps[ATH12K_DS_VP_COUNT];
  	struct work_struct fault_work;
  	struct dentry *debugfs;
-@@ -494,60 +489,6 @@
+@@ -494,58 +489,14 @@
  	return -ENOSPC;
  }
  
@@ -52,7 +53,8 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 -			       struct ath12k_ds_buffer *buffer,
 -			       const struct htt_tx_wbm_completion *status,
 -			       struct sk_buff_head *queue)
--{
++static bool ath12k_ds_is_mec_notify(const struct hal_wbm_completion_ring_tx *status)
+ {
 -	struct ath12k_ds_peer *peer;
 -	struct net_device *dev = NULL;
 -	struct sk_buff *skb;
@@ -61,7 +63,8 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 -	unsigned long flags;
 -	bool ambiguous = false;
 -	const u8 *data = buffer->desc->skb->data;
--
++	const struct htt_tx_wbm_completion *htt = (const void *)status;
+ 
 -	if (len < ETH_HLEN || len > ATH12K_DS_BUFFER_SIZE || tid > 15)
 -		return;
 -	dma_sync_single_for_cpu(ds->dp->dev, buffer->paddr,
@@ -96,12 +99,14 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 -sync:
 -	dma_sync_single_for_device(ds->dp->dev, buffer->paddr,
 -				   ATH12K_DS_BUFFER_SIZE, DMA_BIDIRECTIONAL);
--}
--
++	return le32_get_bits(status->info0, HAL_WBM_COMPL_TX_INFO0_REL_SRC_MODULE) ==
++	       HAL_WBM_REL_SRC_MODULE_FW &&
++	       le32_get_bits(htt->info0, HTT_TX_WBM_COMP_INFO0_STATUS) ==
++	       HAL_WBM_REL_HTT_TX_COMP_STATUS_MEC_NOTIFY;
+ }
+ 
  int ath12k_wifi7_ds_service(struct ath12k_dp *dp, int budget)
- {
- 	struct ath12k_ds *ds = READ_ONCE(dp->ds);
-@@ -555,9 +496,6 @@
+@@ -555,9 +506,6 @@
  	struct ath12k_tx_desc_info *desc;
  	struct ath12k_ds_buffer *buffer;
  	struct hal_srng *srng;
@@ -111,7 +116,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	unsigned long flags;
  	u32 cookie, info;
  	unsigned int completed = 0, acked = 0, dropped = 0;
-@@ -572,7 +510,6 @@
+@@ -572,7 +520,6 @@
  	 * another poll instead of completing NAPI with work on the ring.
  	 */
  	quota = (budget << 2) - 1;
@@ -119,20 +124,27 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	srng = ath12k_ds_srng(ds, &ds->complete);
  	spin_lock_irqsave(&srng->lock, flags);
  	ath12k_hal_srng_access_begin(dp->ab, srng);
-@@ -613,9 +550,9 @@
+@@ -587,6 +534,8 @@
+ 			break;
+ 		done++;
+ 		info = le32_to_cpu(status->info0);
++		if (ath12k_ds_is_mec_notify(status))
++			continue;
+ 		/* Ring 6 uses software conversion. Never trust a hardware VA. */
+ 		if (info & (HAL_WBM_COMPL_TX_INFO0_CC_DONE |
+ 			    HAL_WBM_COMPL_TX_INFO0_WBM_INTERNAL_ERROR))
+@@ -613,9 +562,7 @@
  				WRITE_ONCE(ds->faulted, true);
  				continue;
  			}
 -			if (fw_status == HAL_WBM_REL_HTT_TX_COMP_STATUS_REINJ)
 -				ath12k_ds_reinject(ds, buffer, htt, &reinject);
 -			else if (fw_status != HAL_WBM_REL_HTT_TX_COMP_STATUS_OK)
-+			if (fw_status == HAL_WBM_REL_HTT_TX_COMP_STATUS_MEC_NOTIFY)
-+				continue;
 +			if (fw_status != HAL_WBM_REL_HTT_TX_COMP_STATUS_OK)
  				dropped++;
  		}
  		if (FIELD_GET(HAL_WBM_COMPL_TX_INFO0_REL_SRC_MODULE, info) ==
-@@ -642,11 +579,6 @@
+@@ -642,11 +589,6 @@
  	atomic64_add(completed, &ds->tx_completed);
  	atomic64_add(acked, &ds->tx_acked);
  	atomic64_add(dropped, &ds->tx_dropped);
@@ -144,7 +156,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	ath12k_ds_flush_rx(ds);
  	if (ds->handle && !READ_ONCE(ds->faulted)) {
  		qcom_ppe_ds_sync(ds->handle);
-@@ -949,10 +881,7 @@
+@@ -949,10 +891,7 @@
  	peer->authorized = authorized;
  	ether_addr_copy(peer->addr, arsta->addr);
  	dev_hold(peer->dev);
@@ -155,7 +167,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	if (fallback) {
  		ds->fallback_events[fallback]++;
  		ret = ath12k_ds_route_vif(ds, arvif->ahvif, false);
-@@ -1010,10 +939,7 @@
+@@ -1010,10 +949,7 @@
  			error = ath12k_ds_peer_cpu(ds, peer);
  			if (!ret)
  				ret = error;
@@ -166,7 +178,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  			dev_put(peer->dev);
  			kfree(peer);
  		}
-@@ -1098,10 +1024,7 @@
+@@ -1098,10 +1034,7 @@
  			list_for_each_entry_safe(peer, tmp, &ds->peers, list) {
  				if (!ath12k_ds_peer_ends(ds, peer, arvif))
  					continue;
@@ -177,7 +189,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  				dev_put(peer->dev);
  				kfree(peer);
  			}
-@@ -1127,10 +1050,7 @@
+@@ -1127,10 +1060,7 @@
  					continue;
  				if (ath12k_ds_peer_disable(peer))
  					fault = true;
@@ -188,7 +200,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  				dev_put(peer->dev);
  				kfree(peer);
  			}
-@@ -1296,7 +1216,6 @@
+@@ -1296,7 +1226,6 @@
  	WRITE_ONCE(ds->stopped, true);
  	list_for_each_entry_safe(peer, tmp, &ds->peers, list) {
  		list_del(&peer->list);
@@ -196,7 +208,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  		dev_put(peer->dev);
  		kfree(peer);
  	}
-@@ -1323,7 +1242,6 @@
+@@ -1323,7 +1252,6 @@
  quarantine:
  	list_for_each_entry_safe(peer, tmp, &ds->peers, list) {
  		list_del(&peer->list);
@@ -204,7 +216,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  		dev_put(peer->dev);
  		kfree(peer);
  	}
-@@ -1356,9 +1274,7 @@
+@@ -1356,9 +1284,7 @@
  		return -ENOMEM;
  	ds->dp = dp;
  	mutex_init(&ds->control_lock);

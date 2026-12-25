@@ -4,14 +4,13 @@ Subject: [PATCH] wifi: ath12k: let the PPE queue empty before a port goes away
 
 The change of the queue map stops new frames, but not those already in the
 queue. They could reach the ring after the count of the pending ones, and use
-the port after its release. Wait as long as the vendor driver does for the
-last writes of the PPE rings.
+the port after its release. Wait until those frames have left the queue.
 
 Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
 --- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
-@@ -982,10 +982,13 @@
+@@ -992,10 +992,13 @@
  {
  	struct hal_srng *srng = ath12k_ds_srng(ds, &ds->tcl);
  	u16 mask = ATH12K_DS_TCL_RING_ENTRIES - 1;
@@ -20,8 +19,8 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  	unsigned int pending;
  	int retry;
  
-+	/* Let the frames already in the PPE queue reach the ring. */
-+	usleep_range(5000, 6000);
++	if (qcom_ppe_ds_queue_drain(ds->handle))
++		return false;
 +	cons = ath12k_ds_tcl_cons(ds);
  	if (cons > mask)
  		return false;

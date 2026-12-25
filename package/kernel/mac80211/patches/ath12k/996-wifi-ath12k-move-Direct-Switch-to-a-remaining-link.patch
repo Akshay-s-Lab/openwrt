@@ -11,7 +11,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
 --- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
-@@ -983,22 +983,66 @@
+@@ -993,22 +993,66 @@
  	       vp->vdev == arvif->vdev_id;
  }
  
@@ -82,7 +82,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  void ath12k_wifi7_ds_vif_remove(struct ath12k_link_vif *arvif,
  			       bool before, bool deleted)
  {
-@@ -1022,7 +1066,7 @@
+@@ -1032,7 +1076,7 @@
  			 * netdevice or mac80211 vif behind an inert quarantine.
  			 */
  			list_for_each_entry_safe(peer, tmp, &ds->peers, list) {
@@ -91,7 +91,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  					continue;
  				list_del(&peer->list);
  				dev_put(peer->dev);
-@@ -1046,10 +1090,13 @@
+@@ -1056,10 +1100,13 @@
  			if (ath12k_ds_route_vif(ds, arvif->ahvif, false))
  				fault = true;
  			list_for_each_entry_safe(peer, tmp, &ds->peers, list) {
@@ -106,7 +106,7 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
  				list_del(&peer->list);
  				dev_put(peer->dev);
  				kfree(peer);
-@@ -1089,9 +1136,11 @@
+@@ -1099,9 +1146,11 @@
  				memset(vp, 0, sizeof(*vp));
  			}
  		}
