@@ -1,0 +1,35 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 12:16:15 +0530
+Subject: [PATCH] wifi: ath12k: refresh descriptor pointers after growing an skb
+
+ath12k_wifi7_dp_rx_msdu_coalesce() grows the first skb of a large MSDU
+with pskb_expand_head(), which frees the old head. rxcb->rx_desc and
+rx_info->addr2 still pointed into it and are read later while the frame
+is decapsulated. Point both at the new head.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -423,7 +423,7 @@ static int ath12k_wifi7_dp_rx_msdu_coalesce(struct ath12k_hal *hal,
+ 	struct sk_buff *skb;
+ 	struct ath12k_skb_rxcb *rxcb = ATH12K_SKB_RXCB(first);
+ 	int buf_first_hdr_len, buf_first_len;
+-	struct hal_rx_desc *ldesc;
++	struct hal_rx_desc *rx_desc, *ldesc;
+ 	int space_extra, rem_len, buf_len;
+ 	u32 hal_rx_desc_sz = hal->hal_desc_sz;
+ 	bool is_continuation;
+@@ -472,6 +472,12 @@ static int ath12k_wifi7_dp_rx_msdu_coalesce(struct ath12k_hal *hal,
+ 		return -ENOMEM;
+ 	}
+ 
++	/* pskb_expand_head() moves the descriptor along with the skb head */
++	rx_desc = (struct hal_rx_desc *)(first->data - buf_first_hdr_len);
++	if (rx_info->addr2_present)
++		rx_info->addr2 += (u8 *)rx_desc - (u8 *)rxcb->rx_desc;
++	rxcb->rx_desc = rx_desc;
++
+ 	rem_len = msdu_len - buf_first_len;
+ 	while ((skb = __skb_dequeue(msdu_list)) != NULL && rem_len > 0) {
+ 		rxcb = ATH12K_SKB_RXCB(skb);
