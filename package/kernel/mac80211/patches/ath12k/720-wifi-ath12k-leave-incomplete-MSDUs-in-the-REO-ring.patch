@@ -1,0 +1,145 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 12:16:15 +0530
+Subject: [PATCH] wifi: ath12k: leave incomplete MSDUs in the REO ring
+
+An MSDU can span several RX buffers. When the hardware had posted only
+some of them, ath12k_wifi7_dp_rx_process() still took them off the ring:
+
+ - with nothing else reaped it returned early, leaving the descriptors on
+   a list head on its own stack and never replenishing them;
+ - otherwise it processed the partial MSDU, and the next poll treated the
+   remaining buffers as the start of another one.
+
+The early return also lost descriptors whose push reason was an error.
+
+Stop at the first incomplete MSDU and leave it for the next NAPI poll,
+and always replenish what was reaped. Qualcomm's tree solves the first
+part the same way ("Do not process incomplete msdu chains").
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -649,6 +649,25 @@ ath12k_wifi7_dp_rx_process_received_packets(struct ath12k_dp *dp,
+ 	rcu_read_unlock();
+ }
+ 
++static bool ath12k_wifi7_dp_rx_msdu_is_complete(struct hal_srng *srng)
++{
++	u32 tp = srng->u.dst_ring.tp;
++	struct hal_reo_dest_ring *desc;
++
++	lockdep_assert_held(&srng->lock);
++
++	while (tp != srng->u.dst_ring.cached_hp) {
++		desc = (struct hal_reo_dest_ring *)(srng->ring_base_vaddr + tp);
++		if (!(le32_to_cpu(desc->rx_msdu_info.info0) &
++		      RX_MSDU_DESC_INFO0_MSDU_CONTINUATION))
++			return true;
++
++		tp = (tp + srng->entry_size) % srng->ring_size;
++	}
++
++	return false;
++}
++
+ int ath12k_wifi7_dp_rx_process(struct ath12k_dp *dp, int ring_id,
+ 			       struct napi_struct *napi, int budget)
+ {
+@@ -669,7 +688,9 @@ int ath12k_wifi7_dp_rx_process(struct ath12k_dp *dp, int ring_id,
+ 	u8 hw_link_id, device_id;
+ 	struct hal_srng *srng;
+ 	struct sk_buff *msdu;
+-	bool done = false;
++	bool in_msdu = false;
++	bool is_continuation;
++	u32 msdu_tp;
+ 	u64 desc_va;
+ 
+ 	__skb_queue_head_init(&msdu_list);
+@@ -681,15 +702,28 @@ int ath12k_wifi7_dp_rx_process(struct ath12k_dp *dp, int ring_id,
+ 
+ 	spin_lock_bh(&srng->lock);
+ 
+-try_again:
+ 	ath12k_hal_srng_access_begin(ab, srng);
+ 
+-	while ((desc = ath12k_hal_srng_dst_get_next_entry(ab, srng))) {
++	while (total_msdu_reaped < budget) {
+ 		struct rx_mpdu_desc *mpdu_info;
+ 		struct rx_msdu_desc *msdu_info;
+ 		enum hal_reo_dest_ring_push_reason push_reason;
+ 		u32 cookie;
+ 
++		msdu_tp = srng->u.dst_ring.tp;
++		desc = ath12k_hal_srng_dst_get_next_entry(ab, srng);
++		if (!desc)
++			break;
++
++		is_continuation = !!(le32_to_cpu(desc->rx_msdu_info.info0) &
++				     RX_MSDU_DESC_INFO0_MSDU_CONTINUATION);
++		if (is_continuation && !in_msdu &&
++		    !ath12k_wifi7_dp_rx_msdu_is_complete(srng)) {
++			srng->u.dst_ring.tp = msdu_tp;
++			break;
++		}
++		in_msdu = is_continuation;
++
+ 		cookie = le32_get_bits(desc->buf_addr_info.info1,
+ 				       BUFFER_ADDR_INFO1_SW_COOKIE);
+ 
+@@ -753,8 +787,7 @@ try_again:
+ 					 RX_MSDU_DESC_INFO0_FIRST_MSDU_IN_MPDU);
+ 		rxcb->is_last_msdu = !!(le32_to_cpu(msdu_info->info0) &
+ 					RX_MSDU_DESC_INFO0_LAST_MSDU_IN_MPDU);
+-		rxcb->is_continuation = !!(le32_to_cpu(msdu_info->info0) &
+-					   RX_MSDU_DESC_INFO0_MSDU_CONTINUATION);
++		rxcb->is_continuation = is_continuation;
+ 		rxcb->hw_link_id = hw_link_id;
+ 		rxcb->peer_id = ath12k_wifi7_dp_rx_get_peer_id(dp, dp->peer_metadata_ver,
+ 							       mpdu_info->peer_meta_data);
+@@ -763,35 +796,14 @@ try_again:
+ 
+ 		__skb_queue_tail(&msdu_list, msdu);
+ 
+-		if (!rxcb->is_continuation) {
++		if (!is_continuation)
+ 			total_msdu_reaped++;
+-			done = true;
+-		} else {
+-			done = false;
+-		}
+-
+-		if (total_msdu_reaped >= budget)
+-			break;
+-	}
+-
+-	/* Hw might have updated the head pointer after we cached it.
+-	 * In this case, even though there are entries in the ring we'll
+-	 * get rx_desc NULL. Give the read another try with updated cached
+-	 * head pointer so that we can reap complete MPDU in the current
+-	 * rx processing.
+-	 */
+-	if (!done && ath12k_hal_srng_dst_num_free(ab, srng, true)) {
+-		ath12k_hal_srng_access_end(ab, srng);
+-		goto try_again;
+ 	}
+ 
+ 	ath12k_hal_srng_access_end(ab, srng);
+ 
+ 	spin_unlock_bh(&srng->lock);
+ 
+-	if (!total_msdu_reaped)
+-		goto exit;
+-
+ 	for (device_id = 0; device_id < ATH12K_MAX_DEVICES; device_id++) {
+ 		if (!num_buffs_reaped[device_id])
+ 			continue;
+@@ -807,7 +819,6 @@ try_again:
+ 	ath12k_wifi7_dp_rx_process_received_packets(dp, napi, &msdu_list,
+ 						    ring_id);
+ 
+-exit:
+ 	return total_msdu_reaped;
+ }
+ 
