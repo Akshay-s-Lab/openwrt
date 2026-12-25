@@ -1,0 +1,1203 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 15:00:00 +0530
+Subject: [PATCH] wifi: ath12k: recover a hung UMAC in place
+
+The firmware can ask the host to reset a hung UMAC together with it. The
+driver did not offer this, so a hang always restarted the firmware of the
+whole group.
+
+Give the firmware the shared memory and the interrupt for the handshake.
+Stop TX, REO commands and NAPI of all devices of the group, then set up
+their rings, link descriptors, buffers and reorder queues again in the
+memory they already have. Any step that fails or takes longer than two
+seconds falls back to the firmware restart.
+
+The feature needs an interrupt of its own, for which QCN9274 asks for 32
+MSI vectors. It is off unless ath12k is loaded with umac_reset=1 and does
+not work together with Direct Switch yet.
+
+The handshake follows the ath12k driver of the Qualcomm Networking SDK.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/Makefile
++++ b/drivers/net/wireless/ath/ath12k/Makefile
+@@ -30,6 +30,7 @@ ath12k-$(CPTCFG_ATH12K_DEBUGFS) += debugfs.o debugfs_htt_stats.o debugfs_sta.o
+ ath12k-$(CONFIG_ACPI) += acpi.o
+ ath12k-$(CPTCFG_ATH12K_TRACING) += trace.o
+ ath12k-$(CONFIG_PM) += wow.o
++ath12k-y += umac_reset.o
+ ath12k-$(CPTCFG_ATH12K_COREDUMP) += coredump.o
+ ath12k-$(CPTCFG_NL80211_TESTMODE) += testmode.o
+ ath12k-$(CPTCFG_ATH12K_THERMAL) += thermal.o
+--- a/drivers/net/wireless/ath/ath12k/ahb.c
++++ b/drivers/net/wireless/ath/ath12k/ahb.c
+@@ -169,6 +169,9 @@ static void __ath12k_ahb_ext_irq_disable(struct ath12k_base *ab)
+ {
+ 	int i;
+ 
++	if (!test_and_clear_bit(ATH12K_FLAG_EXT_IRQ_ENABLED, &ab->dev_flags))
++		return;
++
+ 	for (i = 0; i < ATH12K_EXT_IRQ_GRP_NUM_MAX; i++) {
+ 		struct ath12k_ext_irq_grp *irq_grp = &ab->ext_irq_grp[i];
+ 
+@@ -331,6 +334,9 @@ static void ath12k_ahb_ext_irq_enable(struct ath12k_base *ab)
+ 	struct ath12k_ext_irq_grp *irq_grp;
+ 	int i;
+ 
++	if (test_and_set_bit(ATH12K_FLAG_EXT_IRQ_ENABLED, &ab->dev_flags))
++		return;
++
+ 	for (i = 0; i < ATH12K_EXT_IRQ_GRP_NUM_MAX; i++) {
+ 		irq_grp = &ab->ext_irq_grp[i];
+ 		if (!irq_grp->napi_enabled) {
+@@ -889,7 +895,15 @@ static int ath12k_ahb_map_service_to_pipe(struct ath12k_base *ab, u16 service_id
+ 	return 0;
+ }
+ 
++static int ath12k_ahb_get_umac_reset_irq(struct ath12k_base *ab, u32 *msi_data)
++{
++	*msi_data = ATH12K_AHB_UMAC_RESET_IPC;
++
++	return platform_get_irq_byname(ab->pdev, "umac-reset");
++}
++
+ static const struct ath12k_hif_ops ath12k_ahb_hif_ops = {
++	.get_umac_reset_irq = ath12k_ahb_get_umac_reset_irq,
+ 	.start = ath12k_ahb_start,
+ 	.stop = ath12k_ahb_stop,
+ 	.read32 = ath12k_ahb_read32,
+--- a/drivers/net/wireless/ath/ath12k/ahb.h
++++ b/drivers/net/wireless/ath/ath12k/ahb.h
+@@ -4,6 +4,7 @@
+  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ #ifndef ATH12K_AHB_H
++#define ATH12K_AHB_UMAC_RESET_IPC		451
+ #define ATH12K_AHB_H
+ 
+ #include <linux/clk.h>
+--- a/drivers/net/wireless/ath/ath12k/core.c
++++ b/drivers/net/wireless/ath/ath12k/core.c
+@@ -1068,6 +1068,7 @@ static void ath12k_core_device_cleanup(struct ath12k_base *ab)
+ {
+ 	mutex_lock(&ab->core_lock);
+ 
++	ath12k_umac_reset_deinit(ab);
+ 	ath12k_hif_irq_disable(ab);
+ 	ath12k_core_pdev_destroy(ab);
+ 
+@@ -1092,6 +1093,8 @@ static int ath12k_core_device_setup(struct ath12k_base *ab)
+ 	if (ret && ret != -EOPNOTSUPP)
+ 		return ret;
+ 
++	ath12k_umac_reset_init(ab);
++
+ 	return 0;
+ }
+ 
+@@ -1831,6 +1834,13 @@ static void ath12k_core_group_queue_reset(struct ath12k_hw_group *ag)
+ 	}
+ }
+ 
++void ath12k_core_reset_group(struct ath12k_hw_group *ag)
++{
++	guard(mutex)(&ag->mutex);
++
++	ath12k_core_group_queue_reset(ag);
++}
++
+ /*
+  * Power up, exactly once each, the devices whose reset work powered them
+  * down. This runs only when no device of the group is started and no device
+@@ -2114,6 +2124,7 @@ reset:
+ 	ath12k_dbg(ab, ATH12K_DBG_BOOT, "waiting recovery start...\n");
+ 	ath12k_dp_ds_stop_group(ag);
+ 
++	ath12k_umac_reset_deinit(ab);
+ 	ath12k_hif_irq_disable(ab);
+ 	ath12k_hif_ce_irq_disable(ab);
+ 
+@@ -2269,6 +2280,7 @@ static struct ath12k_hw_group *ath12k_core_hw_group_alloc(struct ath12k_base *ab
+ 	ag->id = count;
+ 	list_add(&ag->list, &ath12k_hw_group_list);
+ 	mutex_init(&ag->mutex);
++	ath12k_umac_reset_group_init(ag);
+ 	ag->mlo_capable = false;
+ 
+ 	return ag;
+@@ -2287,6 +2299,8 @@ static void ath12k_core_free_wsi_info(struct ath12k_hw_group *ag)
+ 
+ static void ath12k_core_hw_group_free(struct ath12k_hw_group *ag)
+ {
++	ath12k_umac_reset_group_deinit(ag);
++
+ 	mutex_lock(&ath12k_hw_group_mutex);
+ 
+ 	ath12k_core_free_wsi_info(ag);
+--- a/drivers/net/wireless/ath/ath12k/core.h
++++ b/drivers/net/wireless/ath/ath12k/core.h
+@@ -37,6 +37,7 @@
+ #include "cmn_defs.h"
+ #include "dp_cmn.h"
+ #include "thermal.h"
++#include "umac_reset.h"
+ 
+ #define SM(_v, _f) (((_v) << _f##_LSB) & _f##_MASK)
+ 
+@@ -285,6 +286,7 @@ enum ath12k_dev_flags {
+ 	ATH12K_FLAG_HTC_SUSPEND_COMPLETE,
+ 	ATH12K_FLAG_CE_IRQ_ENABLED,
+ 	ATH12K_FLAG_EXT_IRQ_ENABLED,
++	ATH12K_FLAG_UMAC_RESET,
+ 	ATH12K_FLAG_QMI_FW_READY_COMPLETE,
+ 	ATH12K_FLAG_FTM_SEGMENTED,
+ 	ATH12K_FLAG_FIXED_MEM_REGION,
+@@ -967,6 +969,7 @@ struct ath12k_hw_group {
+ 	bool mlo_capable;
+ 	struct device_node *wsi_node[ATH12K_MAX_DEVICES];
+ 	struct ath12k_mlo_memory mlo_mem;
++	struct ath12k_umac_reset_group umac_reset;
+ 	bool hw_link_id_init_done;
+ };
+ 
+@@ -1003,6 +1006,7 @@ enum ath12k_device_family {
+ 
+ /* Master structure to hold the hw data which may be used in core module */
+ struct ath12k_base {
++	struct ath12k_umac_reset umac_reset;
+ 	enum ath12k_hw_rev hw_rev;
+ 	struct platform_device *pdev;
+ 	struct device *dev;
+@@ -1340,6 +1344,7 @@ struct ath12k_fw_stats_pdev {
+ 
+ int ath12k_core_qmi_firmware_ready(struct ath12k_base *ab);
+ void ath12k_core_request_reset(struct ath12k_base *ab);
++void ath12k_core_reset_group(struct ath12k_hw_group *ag);
+ void ath12k_core_hw_group_cleanup(struct ath12k_hw_group *ag);
+ int ath12k_core_pre_init(struct ath12k_base *ab);
+ int ath12k_core_init(struct ath12k_base *ath12k);
+--- a/drivers/net/wireless/ath/ath12k/dp.c
++++ b/drivers/net/wireless/ath/ath12k/dp.c
+@@ -666,6 +666,9 @@ static int ath12k_dp_scatter_idle_link_desc_setup(struct ath12k_base *ab,
+ 		return -EINVAL;
+ 
+ 	for (i = 0; i < num_scatter_buf; i++) {
++		if (slist[i].vaddr)
++			continue;
++
+ 		slist[i].vaddr = dma_alloc_coherent(ab->dev,
+ 						    HAL_WBM_IDLE_SCATTER_BUF_SIZE_MAX,
+ 						    &slist[i].paddr, GFP_KERNEL);
+@@ -744,6 +747,11 @@ static int ath12k_dp_link_desc_bank_alloc(struct ath12k_base *ab,
+ 	int desc_sz = DP_LINK_DESC_ALLOC_SIZE_THRESH;
+ 
+ 	for (i = 0; i < n_link_desc_bank; i++) {
++		if (desc_bank[i].vaddr_unaligned) {
++			memset(desc_bank[i].vaddr_unaligned, 0, desc_bank[i].size);
++			continue;
++		}
++
+ 		if (i == (n_link_desc_bank - 1) && last_bank_sz)
+ 			desc_sz = last_bank_sz;
+ 
+@@ -1591,6 +1599,7 @@ static int ath12k_dp_setup(struct ath12k_base *ab)
+ 		goto rhash_destroy;
+ 	}
+ 
++	dp->n_link_desc = n_link_desc;
+ 	srng = &ab->hal.srng_list[dp->wbm_idle_ring.ring_id];
+ 
+ 	ret = ath12k_dp_link_desc_setup(ab, dp->link_desc_banks,
+@@ -1781,3 +1790,92 @@ void ath12k_dp_reoq_lut_addr_reset(struct ath12k_dp *dp)
+ 	if (dp->ml_reoq_lut.vaddr_unaligned)
+ 		ath12k_hal_write_ml_reoq_lut_addr(ab, 0);
+ }
++
++static void ath12k_dp_umac_reset_for_each_ring(struct ath12k_base *ab,
++					       void (*fn)(struct ath12k_base *ab,
++							  struct hal_srng *srng))
++{
++	struct ath12k_dp *dp = ath12k_ab_to_dp(ab);
++	struct hal_srng *list = ab->hal.srng_list;
++	int i;
++
++	for (i = 0; i < DP_REO_DST_RING_MAX; i++)
++		fn(ab, &list[dp->reo_dst_ring[i].ring_id]);
++	fn(ab, &list[dp->wbm_desc_rel_ring.ring_id]);
++	for (i = 0; i < ab->hw_params->max_tx_ring; i++) {
++		fn(ab, &list[dp->tx_ring[i].tcl_data_ring.ring_id]);
++		fn(ab, &list[dp->tx_ring[i].tcl_comp_ring.ring_id]);
++	}
++	fn(ab, &list[dp->reo_reinject_ring.ring_id]);
++	fn(ab, &list[dp->rx_rel_ring.ring_id]);
++	fn(ab, &list[dp->reo_except_ring.ring_id]);
++	fn(ab, &list[dp->reo_cmd_ring.ring_id]);
++	fn(ab, &list[dp->reo_status_ring.ring_id]);
++	fn(ab, &list[dp->wbm_idle_ring.ring_id]);
++}
++
++static void ath12k_dp_umac_reset_tx(struct ath12k_dp *dp)
++{
++	struct ath12k_tx_desc_params params;
++	struct ath12k_tx_desc_info *desc;
++	int i;
++
++	for (i = 0; i < ATH12K_HW_MAX_QUEUES; i++) {
++		for (;;) {
++			spin_lock_bh(&dp->tx_desc_lock[i]);
++			desc = list_first_entry_or_null(&dp->tx_desc_used_list[i],
++							struct ath12k_tx_desc_info,
++							list);
++			if (!desc) {
++				spin_unlock_bh(&dp->tx_desc_lock[i]);
++				break;
++			}
++			params.mac_id = desc->mac_id;
++			params.skb = desc->skb;
++			params.skb_ext_desc = desc->skb_ext_desc;
++			desc->skb_ext_desc = NULL;
++			list_move_tail(&desc->list, &dp->tx_desc_free_list[i]);
++			spin_unlock_bh(&dp->tx_desc_lock[i]);
++
++			ath12k_dp_tx_free_txbuf(dp, NULL, &params);
++		}
++	}
++
++	for (i = 0; i < dp->hw_params->max_tx_ring; i++) {
++		dp->tx_ring[i].tx_status_head = 0;
++		dp->tx_ring[i].tx_status_tail = DP_TX_COMP_RING_SIZE(dp->ab) - 1;
++	}
++}
++
++/* The TX path and the REO commands run in RCU read-side sections, so nobody
++ * is left inside them once the flag is visible and the grace period is over.
++ */
++void ath12k_dp_umac_reset_quiesce(struct ath12k_base *ab)
++{
++	set_bit(ATH12K_FLAG_UMAC_RESET, &ab->dev_flags);
++	synchronize_rcu_expedited();
++	ath12k_hif_irq_disable(ab);
++}
++
++int ath12k_dp_umac_reset_rebuild(struct ath12k_base *ab)
++{
++	struct ath12k_dp *dp = ath12k_ab_to_dp(ab);
++	struct hal_srng *list = ab->hal.srng_list;
++	int ret;
++
++	ath12k_dp_umac_reset_for_each_ring(ab, ath12k_hal_srng_hw_disable);
++	usleep_range(2000, 2500);
++	ath12k_dp_umac_reset_for_each_ring(ab, ath12k_hal_srng_reinit);
++
++	ret = ath12k_dp_link_desc_setup(ab, dp->link_desc_banks, HAL_WBM_IDLE_LINK,
++					&list[dp->wbm_idle_ring.ring_id],
++					dp->n_link_desc);
++	if (ret)
++		return ret;
++
++	ath12k_hal_reo_init_cmd_ring(ab, &list[dp->reo_cmd_ring.ring_id]);
++	ath12k_dp_umac_reset_tx(dp);
++	ath12k_dp_rx_umac_reset(ab);
++
++	return 0;
++}
+--- a/drivers/net/wireless/ath/ath12k/dp.h
++++ b/drivers/net/wireless/ath/ath12k/dp.h
+@@ -439,6 +439,8 @@ struct ath12k_dp_arch_ops {
+ 	void (*peer_rx_tid_qref_setup)(struct ath12k_base *ab, u16 peer_id, u16 tid,
+ 				       dma_addr_t paddr);
+ 	void (*peer_rx_tid_qref_reset)(struct ath12k_base *ab, u16 peer_id, u16 tid);
++	void (*rx_reoq_reset)(struct ath12k_dp *dp, struct ath12k_dp_rx_tid *rx_tid,
++			      enum hal_pn_type pn_type);
+ 	int (*rx_tid_delete_handler)(struct ath12k_base *ab,
+ 				     struct ath12k_dp_rx_tid_rxq *rx_tid);
+ };
+@@ -485,6 +487,7 @@ struct ath12k_dp {
+ 	u8 htt_tgt_ver_minor;
+ 	struct dp_link_desc_bank link_desc_banks[DP_LINK_DESC_BANKS_MAX];
+ 	enum hal_rx_buf_return_buf_manager idle_link_rbm;
++	u32 n_link_desc;
+ 	struct dp_srng wbm_idle_ring;
+ 	struct dp_srng wbm_desc_rel_ring;
+ 	struct dp_srng reo_reinject_ring;
+@@ -716,6 +719,8 @@ void ath12k_dp_vdev_tx_attach(struct ath12k *ar, struct ath12k_link_vif *arvif);
+ int ath12k_dp_ds_stop_group(struct ath12k_hw_group *ag);
+ void ath12k_dp_ds_quarantine_group(struct ath12k_hw_group *ag);
+ void ath12k_dp_partner_cc_init(struct ath12k_base *ab);
++void ath12k_dp_umac_reset_quiesce(struct ath12k_base *ab);
++int ath12k_dp_umac_reset_rebuild(struct ath12k_base *ab);
+ int ath12k_dp_pdev_alloc(struct ath12k_base *ab);
+ void ath12k_dp_pdev_pre_alloc(struct ath12k *ar);
+ void ath12k_dp_pdev_free(struct ath12k_base *ab);
+--- a/drivers/net/wireless/ath/ath12k/dp_htt.c
++++ b/drivers/net/wireless/ath/ath12k/dp_htt.c
+@@ -1417,3 +1417,51 @@ err_free:
+ 	dev_kfree_skb_any(skb);
+ 	return ret;
+ }
++
++static int ath12k_dp_htt_send_cmd(struct ath12k_base *ab, const void *cmd, size_t len)
++{
++	struct ath12k_dp *dp = ath12k_ab_to_dp(ab);
++	struct sk_buff *skb;
++	int ret;
++
++	skb = ath12k_htc_alloc_skb(ab, len);
++	if (!skb)
++		return -ENOMEM;
++
++	skb_put_data(skb, cmd, len);
++	ret = ath12k_htc_send(&ab->htc, dp->eid, skb);
++	if (ret)
++		dev_kfree_skb_any(skb);
++
++	return ret;
++}
++
++int ath12k_dp_htt_umac_reset_setup(struct ath12k_base *ab, u32 msi_data,
++				   dma_addr_t shmem, u32 size)
++{
++	struct htt_h2t_umac_reset_setup_cmd cmd = {
++		.info0 = le32_encode_bits(HTT_H2T_MSG_TYPE_UMAC_RESET_SETUP,
++					  HTT_H2T_UMAC_RESET_MSG_TYPE),
++		.msi_data = cpu_to_le32(msi_data),
++		.shmem_size = cpu_to_le32(size),
++		.shmem_addr_lo = cpu_to_le32(lower_32_bits(shmem)),
++		.shmem_addr_hi = cpu_to_le32(upper_32_bits(shmem)),
++	};
++
++	return ath12k_dp_htt_send_cmd(ab, &cmd, sizeof(cmd));
++}
++
++int ath12k_dp_htt_umac_reset_start(struct ath12k_base *ab, bool initiator,
++				   bool umac_hang)
++{
++	struct htt_h2t_umac_reset_start_cmd cmd = {
++		.info0 = le32_encode_bits(HTT_H2T_MSG_TYPE_UMAC_RESET_START,
++					  HTT_H2T_UMAC_RESET_MSG_TYPE) |
++			 le32_encode_bits(initiator,
++					  HTT_H2T_UMAC_RESET_START_INITIATOR) |
++			 le32_encode_bits(umac_hang,
++					  HTT_H2T_UMAC_RESET_START_UMAC_HANG),
++	};
++
++	return ath12k_dp_htt_send_cmd(ab, &cmd, sizeof(cmd));
++}
+--- a/drivers/net/wireless/ath/ath12k/dp_htt.h
++++ b/drivers/net/wireless/ath/ath12k/dp_htt.h
+@@ -57,6 +57,8 @@ enum htt_h2t_msg_type {
+ 	HTT_H2T_MSG_TYPE_PPDU_STATS_CFG		= 0x11,
+ 	HTT_H2T_MSG_TYPE_VDEV_TXRX_STATS_CFG	= 0x1a,
+ 	HTT_H2T_MSG_TYPE_TX_MONITOR_CFG		= 0x1b,
++	HTT_H2T_MSG_TYPE_UMAC_RESET_SETUP	= 0x21,
++	HTT_H2T_MSG_TYPE_UMAC_RESET_START	= 0x22,
+ };
+ 
+ #define HTT_VER_REQ_INFO_MSG_ID		GENMASK(7, 0)
+@@ -1562,4 +1564,25 @@ int ath12k_dp_tx_htt_tx_filter_setup(struct ath12k_base *ab, u32 ring_id,
+ 				     int tx_buf_size,
+ 				     struct htt_tx_ring_tlv_filter *htt_tlv_filter);
+ int ath12k_dp_tx_htt_monitor_mode_ring_config(struct ath12k *ar, bool reset);
++#define HTT_H2T_UMAC_RESET_MSG_TYPE		GENMASK(7, 0)
++#define HTT_H2T_UMAC_RESET_START_INITIATOR	BIT(8)
++#define HTT_H2T_UMAC_RESET_START_UMAC_HANG	BIT(9)
++
++struct htt_h2t_umac_reset_setup_cmd {
++	__le32 info0;
++	__le32 msi_data;
++	__le32 shmem_size;
++	__le32 shmem_addr_lo;
++	__le32 shmem_addr_hi;
++} __packed;
++
++struct htt_h2t_umac_reset_start_cmd {
++	__le32 info0;
++} __packed;
++
++int ath12k_dp_htt_umac_reset_setup(struct ath12k_base *ab, u32 msi_data,
++				   dma_addr_t shmem, u32 size);
++int ath12k_dp_htt_umac_reset_start(struct ath12k_base *ab, bool initiator,
++				   bool umac_hang);
++
+ #endif
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -2107,3 +2107,98 @@ int ath12k_dp_rx_pdev_mon_attach(struct ath12k *ar)
+ 
+ 	return 0;
+ }
++
++static void ath12k_dp_rx_umac_reset_bufs(struct ath12k_dp *dp)
++{
++	struct ath12k_rx_desc_info *desc;
++	LIST_HEAD(list);
++	struct sk_buff *skb;
++	int i, j;
++
++	spin_lock_bh(&dp->rx_desc_lock);
++	for (i = 0; i < ATH12K_NUM_RX_SPT_PAGES(dp->ab); i++) {
++		for (j = 0; j < ATH12K_MAX_SPT_ENTRIES; j++) {
++			desc = &dp->rxbaddr[i][j];
++			if (!desc->in_use || !desc->skb)
++				continue;
++
++			skb = desc->skb;
++			if (!ATH12K_SKB_RXCB(skb)->unmapped)
++				dma_unmap_single(dp->dev, ATH12K_SKB_RXCB(skb)->paddr,
++						 skb->len + skb_tailroom(skb),
++						 ath12k_rx_dma_direction(skb));
++			dev_kfree_skb_any(skb);
++			desc->skb = NULL;
++			desc->in_use = false;
++			list_add_tail(&desc->list, &dp->rx_desc_free_list);
++		}
++	}
++	spin_unlock_bh(&dp->rx_desc_lock);
++
++	ath12k_hal_srng_reinit(dp->ab, &dp->hal->srng_list[
++			       dp->rx_refill_buf_ring.refill_buf_ring.ring_id]);
++	ath12k_dp_rx_bufs_replenish(dp, &dp->rx_refill_buf_ring, &list, 0);
++}
++
++/* REO lost its cache and the commands in flight, so the queues of deleted
++ * TIDs can go. Queues still waiting for their command keep their list entry.
++ */
++static void ath12k_dp_rx_umac_reset_cmds(struct ath12k_dp *dp)
++{
++	struct ath12k_dp_rx_reo_cmd *cmd, *tmp;
++
++	guard(spinlock_bh)(&dp->reo_cmd_lock);
++
++	list_for_each_entry_safe(cmd, tmp, &dp->reo_cmd_list, list) {
++		list_del(&cmd->list);
++		ath12k_dp_rx_tid_cleanup(dp->ab, &cmd->data.qbuf);
++		kfree(cmd);
++	}
++}
++
++static void ath12k_dp_rx_umac_reset_tids(struct ath12k_dp *dp)
++{
++	struct ath12k_dp_link_peer *peer;
++	struct ath12k_dp_rx_tid *rx_tid;
++	enum hal_pn_type pn_type;
++	unsigned long active;
++	int tid;
++
++	guard(spinlock_bh)(&dp->dp_lock);
++
++	list_for_each_entry(peer, &dp->peers, list) {
++		if (!peer->dp_peer || !peer->primary_link)
++			continue;
++
++		switch (peer->dp_peer->sec_type) {
++		case HAL_ENCRYPT_TYPE_TKIP_MIC:
++		case HAL_ENCRYPT_TYPE_CCMP_128:
++		case HAL_ENCRYPT_TYPE_CCMP_256:
++		case HAL_ENCRYPT_TYPE_GCMP_128:
++		case HAL_ENCRYPT_TYPE_AES_GCMP_256:
++			pn_type = HAL_PN_TYPE_WPA;
++			break;
++		default:
++			pn_type = HAL_PN_TYPE_NONE;
++			break;
++		}
++
++		active = peer->rx_tid_active_bitmask;
++		for_each_set_bit(tid, &active, IEEE80211_NUM_TIDS + 1) {
++			rx_tid = &peer->dp_peer->rx_tid[tid];
++			if (rx_tid->dp)
++				ath12k_dp_arch_rx_frags_cleanup(dp, rx_tid, false);
++			if (rx_tid->qbuf.vaddr)
++				dp->ops->rx_reoq_reset(dp, rx_tid, pn_type);
++		}
++	}
++}
++
++void ath12k_dp_rx_umac_reset(struct ath12k_base *ab)
++{
++	struct ath12k_dp *dp = ath12k_ab_to_dp(ab);
++
++	ath12k_dp_rx_umac_reset_bufs(dp);
++	ath12k_dp_rx_umac_reset_cmds(dp);
++	ath12k_dp_rx_umac_reset_tids(dp);
++}
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.h
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.h
+@@ -9,6 +9,7 @@
+ #include "core.h"
+ 
+ int ath12k_dp_rx_htt_ds_cfg(struct ath12k_base *ab);
++void ath12k_dp_rx_umac_reset(struct ath12k_base *ab);
+ #include "debug.h"
+ 
+ #define DP_MAX_NWIFI_HDR_LEN	30
+--- a/drivers/net/wireless/ath/ath12k/hal.c
++++ b/drivers/net/wireless/ath/ath12k/hal.c
+@@ -913,3 +913,41 @@ u32 ath12k_hal_get_tlv32_hdr_align(void)
+ 	return HAL_TLV_ALIGN;
+ }
+ EXPORT_SYMBOL(ath12k_hal_get_tlv32_hdr_align);
++
++void ath12k_hal_srng_hw_disable(struct ath12k_base *ab, struct hal_srng *srng)
++{
++	ab->hal.ops->srng_hw_disable(ab, srng);
++}
++
++/* Put a ring that keeps its memory back into its state after setup. */
++void ath12k_hal_srng_reinit(struct ath12k_base *ab, struct hal_srng *srng)
++{
++	guard(spinlock_bh)(&srng->lock);
++
++	memset(srng->ring_base_vaddr, 0, srng->ring_size * sizeof(u32));
++	if (srng->flags & HAL_SRNG_FLAGS_CACHED)
++		dma_sync_single_for_device(ab->dev, srng->ring_base_paddr,
++					   srng->ring_size * sizeof(u32),
++					   DMA_BIDIRECTIONAL);
++
++	if (srng->ring_dir == HAL_SRNG_DIR_SRC) {
++		srng->u.src_ring.hp = 0;
++		srng->u.src_ring.cached_tp = 0;
++		srng->u.src_ring.last_tp = 0;
++		srng->u.src_ring.reap_hp = srng->ring_size - srng->entry_size;
++		WRITE_ONCE(*srng->u.src_ring.tp_addr, 0);
++		if (srng->flags & HAL_SRNG_FLAGS_LMAC_RING)
++			WRITE_ONCE(*srng->u.src_ring.hp_addr, 0);
++	} else {
++		srng->u.dst_ring.loop_cnt = 1;
++		srng->u.dst_ring.tp = 0;
++		srng->u.dst_ring.cached_hp = 0;
++		srng->u.dst_ring.last_hp = 0;
++		WRITE_ONCE(*srng->u.dst_ring.hp_addr, 0);
++		if (srng->flags & HAL_SRNG_FLAGS_LMAC_RING)
++			WRITE_ONCE(*srng->u.dst_ring.tp_addr, 0);
++	}
++
++	if (!(srng->flags & HAL_SRNG_FLAGS_LMAC_RING))
++		ath12k_hal_srng_hw_init(ab, srng);
++}
+--- a/drivers/net/wireless/ath/ath12k/hal.h
++++ b/drivers/net/wireless/ath/ath12k/hal.h
+@@ -1396,6 +1396,7 @@ struct hal_ops {
+ 				       struct hal_srng *srng);
+ 	void (*srng_src_hw_init)(struct ath12k_base *ab, struct hal_srng *srng);
+ 	void (*srng_dst_hw_init)(struct ath12k_base *ab, struct hal_srng *srng);
++	void (*srng_hw_disable)(struct ath12k_base *ab, struct hal_srng *srng);
+ 	int (*srng_update_shadow_config)(struct ath12k_base *ab,
+ 					 enum hal_ring_type ring_type,
+ 					 int ring_num);
+@@ -1505,6 +1506,8 @@ int ath12k_hal_srng_src_num_free(struct ath12k_base *ab, struct hal_srng *srng,
+ void ath12k_hal_srng_access_begin(struct ath12k_base *ab,
+ 				  struct hal_srng *srng);
+ void ath12k_hal_srng_access_end(struct ath12k_base *ab, struct hal_srng *srng);
++void ath12k_hal_srng_hw_disable(struct ath12k_base *ab, struct hal_srng *srng);
++void ath12k_hal_srng_reinit(struct ath12k_base *ab, struct hal_srng *srng);
+ int ath12k_hal_srng_setup(struct ath12k_base *ab, enum hal_ring_type type,
+ 			  int ring_num, int mac_id,
+ 			  struct hal_srng_params *params);
+--- a/drivers/net/wireless/ath/ath12k/hif.h
++++ b/drivers/net/wireless/ath/ath12k/hif.h
+@@ -33,6 +33,7 @@ struct ath12k_hif_ops {
+ 	void (*get_ce_msi_idx)(struct ath12k_base *ab, u32 ce_id, u32 *msi_idx);
+ 	int (*panic_handler)(struct ath12k_base *ab);
+ 	void (*coredump_download)(struct ath12k_base *ab);
++	int (*get_umac_reset_irq)(struct ath12k_base *ab, u32 *msi_data);
+ };
+ 
+ static inline int ath12k_hif_map_service_to_pipe(struct ath12k_base *ab, u16 service_id,
+@@ -56,6 +57,15 @@ static inline int ath12k_hif_get_user_msi_vector(struct ath12k_base *ab,
+ 						base_vector);
+ }
+ 
++static inline int ath12k_hif_get_umac_reset_irq(struct ath12k_base *ab,
++						u32 *msi_data)
++{
++	if (!ab->hif.ops->get_umac_reset_irq)
++		return -EOPNOTSUPP;
++
++	return ab->hif.ops->get_umac_reset_irq(ab, msi_data);
++}
++
+ static inline void ath12k_hif_get_msi_address(struct ath12k_base *ab,
+ 					      u32 *msi_addr_lo,
+ 					      u32 *msi_addr_hi)
+--- a/drivers/net/wireless/ath/ath12k/pci.c
++++ b/drivers/net/wireless/ath/ath12k/pci.c
+@@ -770,6 +770,14 @@ static int ath12k_pci_msi_alloc(struct ath12k_pci *ab_pci)
+ 					    msi_config->total_vectors,
+ 					    msi_config->total_vectors,
+ 					    PCI_IRQ_MSI);
++	if (num_vectors != msi_config->total_vectors && msi_config->fallback) {
++		msi_config = msi_config->fallback;
++		ab_pci->msi_config = msi_config;
++		num_vectors = pci_alloc_irq_vectors(ab_pci->pdev,
++						    msi_config->total_vectors,
++						    msi_config->total_vectors,
++						    PCI_IRQ_MSI);
++	}
+ 
+ 	if (num_vectors == msi_config->total_vectors) {
+ 		set_bit(ATH12K_PCI_FLAG_MULTI_MSI_VECTORS, &ab_pci->flags);
+@@ -1502,7 +1510,27 @@ static int ath12k_pci_panic_handler(struct ath12k_base *ab)
+ 	return NOTIFY_OK;
+ }
+ 
++static int ath12k_pci_get_umac_reset_irq(struct ath12k_base *ab, u32 *msi_data)
++{
++	int num_vectors, ret;
++	u32 user_base_data, base_vector;
++
++	ret = ath12k_pci_get_user_msi_assignment(ab, "DP", &num_vectors,
++						 &user_base_data, &base_vector);
++	if (ret)
++		return ret;
++
++	/* The interrupt groups use the first vectors, the last one is free. */
++	if (num_vectors <= ATH12K_EXT_IRQ_GRP_NUM_MAX)
++		return -ENOSPC;
++
++	*msi_data = user_base_data + num_vectors - 1;
++
++	return ath12k_pci_get_msi_irq(ab->dev, base_vector + num_vectors - 1);
++}
++
+ static const struct ath12k_hif_ops ath12k_pci_hif_ops = {
++	.get_umac_reset_irq = ath12k_pci_get_umac_reset_irq,
+ 	.start = ath12k_pci_start,
+ 	.stop = ath12k_pci_stop,
+ 	.read32 = ath12k_pci_read32,
+--- a/drivers/net/wireless/ath/ath12k/pci.h
++++ b/drivers/net/wireless/ath/ath12k/pci.h
+@@ -83,6 +83,7 @@ struct ath12k_msi_user {
+ };
+ 
+ struct ath12k_msi_config {
++	const struct ath12k_msi_config *fallback;
+ 	int total_vectors;
+ 	int total_users;
+ 	const struct ath12k_msi_user *users;
+--- /dev/null
++++ b/drivers/net/wireless/ath/ath12k/umac_reset.c
+@@ -0,0 +1,305 @@
++// SPDX-License-Identifier: BSD-3-Clause-Clear
++/*
++ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
++ */
++
++#include <linux/interrupt.h>
++#include <linux/module.h>
++
++#include "core.h"
++#include "debug.h"
++#include "dp_htt.h"
++#include "hif.h"
++#include "umac_reset.h"
++
++#define ATH12K_UMAC_RESET_MAGIC			0xdeadbeef
++#define ATH12K_UMAC_RESET_TIMEOUT_HZ		(2 * HZ)
++
++#define ATH12K_UMAC_RESET_T2H_PRE_RESET			BIT(0)
++#define ATH12K_UMAC_RESET_T2H_POST_RESET_START		BIT(1)
++#define ATH12K_UMAC_RESET_T2H_POST_RESET_COMPLETE	BIT(2)
++#define ATH12K_UMAC_RESET_T2H_INIT_UMAC			BIT(3)
++#define ATH12K_UMAC_RESET_T2H_INIT_TARGET		BIT(4)
++
++struct ath12k_umac_reset_shmem {
++	__le32 magic;
++	__le32 t2h_msg;
++	__le32 h2t_msg;
++};
++
++static bool ath12k_umac_reset_param;
++module_param_named(umac_reset, ath12k_umac_reset_param, bool, 0444);
++MODULE_PARM_DESC(umac_reset, "Recover a hung UMAC without restarting the firmware");
++
++bool ath12k_umac_reset_enabled(void)
++{
++	return ath12k_umac_reset_param;
++}
++EXPORT_SYMBOL(ath12k_umac_reset_enabled);
++
++static void ath12k_umac_reset_fail(struct ath12k_umac_reset_group *grp)
++{
++	spin_lock_bh(&grp->lock);
++	grp->phase = ATH12K_UMAC_RESET_FAILED;
++	spin_unlock_bh(&grp->lock);
++
++	mod_delayed_work(system_wq, &grp->timeout_work, 0);
++}
++
++static void ath12k_umac_reset_timeout(struct work_struct *work)
++{
++	struct ath12k_umac_reset_group *grp =
++		container_of(work, struct ath12k_umac_reset_group,
++			     timeout_work.work);
++	enum ath12k_umac_reset_phase phase;
++	unsigned long arrived;
++
++	spin_lock_bh(&grp->lock);
++	phase = grp->phase;
++	arrived = grp->arrived;
++	grp->phase = ATH12K_UMAC_RESET_IDLE;
++	spin_unlock_bh(&grp->lock);
++
++	if (phase == ATH12K_UMAC_RESET_IDLE)
++		return;
++
++	pr_warn("ath12k: UMAC reset stopped in phase %d (devices 0x%lx), restarting the firmware\n",
++		phase, arrived);
++	ath12k_core_reset_group(grp->ag);
++}
++
++static void ath12k_umac_reset_ack(struct ath12k_hw_group *ag, unsigned long members,
++				  u32 msg)
++{
++	struct ath12k_umac_reset_shmem *shmem;
++	int i;
++
++	for_each_set_bit(i, &members, ATH12K_MAX_DEVICES) {
++		shmem = ag->ab[i]->umac_reset.shmem;
++		/* The rings must be visible before the firmware continues. */
++		dma_wmb();
++		WRITE_ONCE(shmem->h2t_msg, cpu_to_le32(msg));
++	}
++}
++
++static void ath12k_umac_reset_start(struct ath12k_base *ab, bool umac_hang)
++{
++	struct ath12k_hw_group *ag = ab->ag;
++	struct ath12k_umac_reset_group *grp = &ag->umac_reset;
++	unsigned long members = 0;
++	struct ath12k_base *partner;
++	int i;
++
++	for (i = 0; i < ag->num_devices; i++) {
++		partner = ag->ab[i];
++		if (!partner || !partner->umac_reset.irq)
++			goto fail;
++		if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &partner->dev_flags) ||
++		    test_bit(ATH12K_FLAG_RECOVERY, &partner->dev_flags))
++			return;
++		members |= BIT(i);
++	}
++
++	spin_lock_bh(&grp->lock);
++	if (grp->phase != ATH12K_UMAC_RESET_IDLE) {
++		spin_unlock_bh(&grp->lock);
++		goto fail;
++	}
++	grp->phase = ATH12K_UMAC_RESET_PRE_RESET;
++	grp->members = members;
++	grp->arrived = 0;
++	spin_unlock_bh(&grp->lock);
++
++	mod_delayed_work(system_wq, &grp->timeout_work, ATH12K_UMAC_RESET_TIMEOUT_HZ);
++	ath12k_warn(ab, "UMAC hang reported, resetting it in place\n");
++
++	for_each_set_bit(i, &members, ATH12K_MAX_DEVICES)
++		if (ath12k_dp_htt_umac_reset_start(ag->ab[i], ag->ab[i] == ab,
++						   umac_hang))
++			goto fail;
++	return;
++
++fail:
++	ath12k_umac_reset_fail(grp);
++}
++
++static void ath12k_umac_reset_resume(struct ath12k_hw_group *ag, unsigned long members)
++{
++	int i;
++
++	for_each_set_bit(i, &members, ATH12K_MAX_DEVICES) {
++		if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ag->ab[i]->dev_flags))
++			continue;
++		clear_bit(ATH12K_FLAG_UMAC_RESET, &ag->ab[i]->dev_flags);
++		ath12k_hif_irq_enable(ag->ab[i]);
++	}
++}
++
++static void ath12k_umac_reset_step(struct ath12k_base *ab,
++				   enum ath12k_umac_reset_phase phase, u32 msg)
++{
++	struct ath12k_hw_group *ag = ab->ag;
++	struct ath12k_umac_reset_group *grp = &ag->umac_reset;
++	unsigned long members;
++	bool last;
++
++	spin_lock_bh(&grp->lock);
++	if (grp->phase != phase) {
++		spin_unlock_bh(&grp->lock);
++		ath12k_umac_reset_fail(grp);
++		return;
++	}
++	spin_unlock_bh(&grp->lock);
++
++	if (phase == ATH12K_UMAC_RESET_PRE_RESET) {
++		ath12k_dp_umac_reset_quiesce(ab);
++	} else if (phase == ATH12K_UMAC_RESET_POST_RESET_START &&
++		   ath12k_dp_umac_reset_rebuild(ab)) {
++		ath12k_umac_reset_fail(grp);
++		return;
++	}
++
++	/* A device may refill the rings of its partners, so nobody goes on
++	 * before all of them finished the phase.
++	 */
++	spin_lock_bh(&grp->lock);
++	if (grp->phase != phase) {
++		spin_unlock_bh(&grp->lock);
++		return;
++	}
++	grp->arrived |= BIT(ab->device_id);
++	members = grp->members;
++	last = grp->arrived == members;
++	if (last) {
++		grp->arrived = 0;
++		grp->phase = phase == ATH12K_UMAC_RESET_POST_RESET_COMPLETE ?
++			     ATH12K_UMAC_RESET_IDLE : phase + 1;
++	}
++	spin_unlock_bh(&grp->lock);
++
++	if (!last)
++		return;
++
++	if (phase == ATH12K_UMAC_RESET_POST_RESET_COMPLETE) {
++		cancel_delayed_work(&grp->timeout_work);
++		ath12k_umac_reset_resume(ag, members);
++		ath12k_info(ab, "UMAC reset completed\n");
++	}
++	ath12k_umac_reset_ack(ag, members, msg);
++}
++
++static irqreturn_t ath12k_umac_reset_irq_thread(int irq, void *data)
++{
++	struct ath12k_base *ab = data;
++	struct ath12k_umac_reset_shmem *shmem = ab->umac_reset.shmem;
++	u32 msg;
++
++	if (le32_to_cpu(READ_ONCE(shmem->magic)) != ATH12K_UMAC_RESET_MAGIC)
++		return IRQ_HANDLED;
++
++	msg = le32_to_cpu(READ_ONCE(shmem->t2h_msg));
++	WRITE_ONCE(shmem->t2h_msg, 0);
++
++	switch (msg) {
++	case 0:
++		break;
++	case ATH12K_UMAC_RESET_T2H_INIT_UMAC:
++	case ATH12K_UMAC_RESET_T2H_INIT_TARGET:
++		ath12k_umac_reset_start(ab, msg == ATH12K_UMAC_RESET_T2H_INIT_UMAC);
++		break;
++	case ATH12K_UMAC_RESET_T2H_PRE_RESET:
++		ath12k_umac_reset_step(ab, ATH12K_UMAC_RESET_PRE_RESET, msg);
++		break;
++	case ATH12K_UMAC_RESET_T2H_POST_RESET_START:
++		ath12k_umac_reset_step(ab, ATH12K_UMAC_RESET_POST_RESET_START, msg);
++		break;
++	case ATH12K_UMAC_RESET_T2H_POST_RESET_COMPLETE:
++		ath12k_umac_reset_step(ab, ATH12K_UMAC_RESET_POST_RESET_COMPLETE, msg);
++		break;
++	default:
++		ath12k_warn(ab, "unexpected UMAC reset event 0x%x\n", msg);
++		ath12k_umac_reset_fail(&ab->ag->umac_reset);
++		break;
++	}
++
++	return IRQ_HANDLED;
++}
++
++void ath12k_umac_reset_init(struct ath12k_base *ab)
++{
++	struct ath12k_umac_reset *reset = &ab->umac_reset;
++	u32 msi_data;
++	int irq, ret;
++
++	if (!ath12k_umac_reset_param || reset->irq)
++		return;
++
++	if (ath12k_ab_to_dp(ab)->ds) {
++		ath12k_info(ab, "UMAC reset is not available with Direct Switch\n");
++		return;
++	}
++
++	irq = ath12k_hif_get_umac_reset_irq(ab, &msi_data);
++	if (irq <= 0) {
++		ath12k_info(ab, "no UMAC reset interrupt: %d\n", irq);
++		return;
++	}
++
++	/* The firmware can write here until it is powered down, so the memory
++	 * stays with the device.
++	 */
++	if (!reset->shmem)
++		reset->shmem = dmam_alloc_coherent(ab->dev, sizeof(*reset->shmem),
++						   &reset->shmem_paddr, GFP_KERNEL);
++	if (!reset->shmem)
++		return;
++
++	memset(reset->shmem, 0, sizeof(*reset->shmem));
++	reset->shmem->magic = cpu_to_le32(ATH12K_UMAC_RESET_MAGIC);
++
++	ret = request_threaded_irq(irq, NULL, ath12k_umac_reset_irq_thread,
++				   IRQF_ONESHOT, "umac_reset", ab);
++	if (ret) {
++		ath12k_warn(ab, "failed to request UMAC reset irq: %d\n", ret);
++		return;
++	}
++	reset->irq = irq;
++
++	ret = ath12k_dp_htt_umac_reset_setup(ab, msi_data, reset->shmem_paddr,
++					     sizeof(*reset->shmem));
++	if (ret) {
++		ath12k_warn(ab, "failed to set up UMAC reset: %d\n", ret);
++		ath12k_umac_reset_deinit(ab);
++	}
++}
++
++void ath12k_umac_reset_deinit(struct ath12k_base *ab)
++{
++	struct ath12k_umac_reset *reset = &ab->umac_reset;
++	struct ath12k_umac_reset_group *grp;
++
++	if (!reset->irq)
++		return;
++
++	free_irq(reset->irq, ab);
++	reset->irq = 0;
++
++	grp = &ab->ag->umac_reset;
++	spin_lock_bh(&grp->lock);
++	grp->phase = ATH12K_UMAC_RESET_IDLE;
++	spin_unlock_bh(&grp->lock);
++
++	clear_bit(ATH12K_FLAG_UMAC_RESET, &ab->dev_flags);
++}
++
++void ath12k_umac_reset_group_init(struct ath12k_hw_group *ag)
++{
++	ag->umac_reset.ag = ag;
++	spin_lock_init(&ag->umac_reset.lock);
++	INIT_DELAYED_WORK(&ag->umac_reset.timeout_work, ath12k_umac_reset_timeout);
++}
++
++void ath12k_umac_reset_group_deinit(struct ath12k_hw_group *ag)
++{
++	cancel_delayed_work_sync(&ag->umac_reset.timeout_work);
++}
+--- /dev/null
++++ b/drivers/net/wireless/ath/ath12k/umac_reset.h
+@@ -0,0 +1,47 @@
++/* SPDX-License-Identifier: BSD-3-Clause-Clear */
++/*
++ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
++ */
++
++#ifndef ATH12K_UMAC_RESET_H
++#define ATH12K_UMAC_RESET_H
++
++#include <linux/spinlock.h>
++#include <linux/types.h>
++#include <linux/workqueue.h>
++
++struct ath12k_base;
++struct ath12k_hw_group;
++struct ath12k_umac_reset_shmem;
++
++struct ath12k_umac_reset {
++	struct ath12k_umac_reset_shmem *shmem;
++	dma_addr_t shmem_paddr;
++	int irq;
++};
++
++enum ath12k_umac_reset_phase {
++	ATH12K_UMAC_RESET_IDLE,
++	ATH12K_UMAC_RESET_PRE_RESET,
++	ATH12K_UMAC_RESET_POST_RESET_START,
++	ATH12K_UMAC_RESET_POST_RESET_COMPLETE,
++	ATH12K_UMAC_RESET_FAILED,
++};
++
++struct ath12k_umac_reset_group {
++	struct ath12k_hw_group *ag;
++	/* protects phase, members and arrived */
++	spinlock_t lock;
++	enum ath12k_umac_reset_phase phase;
++	unsigned long members;
++	unsigned long arrived;
++	struct delayed_work timeout_work;
++};
++
++bool ath12k_umac_reset_enabled(void);
++void ath12k_umac_reset_group_init(struct ath12k_hw_group *ag);
++void ath12k_umac_reset_group_deinit(struct ath12k_hw_group *ag);
++void ath12k_umac_reset_init(struct ath12k_base *ab);
++void ath12k_umac_reset_deinit(struct ath12k_base *ab);
++
++#endif
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp.c
+@@ -171,6 +171,7 @@ static struct ath12k_dp_arch_ops ath12k_wifi7_dp_arch_ops = {
+ 	.reo_cache_flush = ath12k_wifi7_dp_reo_cache_flush,
+ 	.rx_link_desc_return = ath12k_wifi7_dp_rx_link_desc_return,
+ 	.rx_frags_cleanup = ath12k_wifi7_dp_rx_frags_cleanup,
++	.rx_reoq_reset = ath12k_wifi7_dp_rx_reoq_reset,
+ 	.peer_rx_tid_reo_update = ath12k_wifi7_peer_rx_tid_reo_update,
+ 	.rx_assign_reoq = ath12k_wifi7_dp_rx_assign_reoq,
+ 	.peer_rx_tid_qref_setup = ath12k_wifi7_peer_rx_tid_qref_setup,
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -114,6 +114,10 @@ int ath12k_wifi7_dp_rx_link_desc_return(struct ath12k_dp *dp,
+ 	struct hal_srng *srng;
+ 	int ret = 0;
+ 
++	/* The reset rebuilds the list of idle link descriptors. */
++	if (test_bit(ATH12K_FLAG_UMAC_RESET, &ab->dev_flags))
++		return 0;
++
+ 	srng = &dp->hal->srng_list[dp->wbm_desc_rel_ring.ring_id];
+ 
+ 	spin_lock_bh(&srng->lock);
+@@ -148,6 +152,9 @@ int ath12k_wifi7_dp_reo_cmd_send(struct ath12k_base *ab,
+ 	struct hal_srng *cmd_ring;
+ 	int cmd_num;
+ 
++	if (test_bit(ATH12K_FLAG_UMAC_RESET, &ab->dev_flags))
++		return -ESHUTDOWN;
++
+ 	cmd_ring = &ab->hal.srng_list[dp->reo_cmd_ring.ring_id];
+ 	cmd_num = ath12k_wifi7_hal_reo_cmd_send(ab, cmd_ring, type, cmd);
+ 
+@@ -250,6 +257,22 @@ int ath12k_wifi7_dp_reo_cache_flush(struct ath12k_base *ab,
+ 	return ret;
+ }
+ 
++void ath12k_wifi7_dp_rx_reoq_reset(struct ath12k_dp *dp,
++				   struct ath12k_dp_rx_tid *rx_tid,
++				   enum hal_pn_type pn_type)
++{
++	struct ath12k_reoq_buf *buf = &rx_tid->qbuf;
++	void *qdesc = PTR_ALIGN(buf->vaddr, HAL_LINK_DESC_ALIGN);
++
++	dma_sync_single_for_cpu(dp->dev, buf->paddr_aligned, buf->size,
++				DMA_BIDIRECTIONAL);
++	memset(qdesc, 0, buf->size);
++	ath12k_wifi7_hal_reo_qdesc_setup(qdesc, rx_tid->tid, rx_tid->ba_win_sz,
++					 ATH12K_REO_SSN_UNKNOWN, pn_type);
++	dma_sync_single_for_device(dp->dev, buf->paddr_aligned, buf->size,
++				   DMA_BIDIRECTIONAL);
++}
++
+ int ath12k_wifi7_dp_rx_assign_reoq(struct ath12k_base *ab, struct ath12k_dp_peer *dp_peer,
+ 				   struct ath12k_dp_rx_tid *rx_tid,
+ 				   u16 ssn, enum hal_pn_type pn_type)
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.h
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.h
+@@ -10,6 +10,9 @@
+ #include "../dp_rx.h"
+ #include "hal_rx_desc.h"
+ 
++/* above the 12 bit range: REO takes the number of the next frame */
++#define ATH12K_REO_SSN_UNKNOWN	0xffff
++
+ struct ath12k_hal_reo_cmd;
+ 
+ int ath12k_wifi7_dp_rx_process_wbm_err(struct ath12k_dp *dp,
+@@ -26,6 +29,9 @@ int ath12k_dp_rxdma_ring_sel_config_qcc2072(struct ath12k_base *ab);
+ void ath12k_wifi7_dp_setup_pn_check_reo_cmd(struct ath12k_hal_reo_cmd *cmd,
+ 					    struct ath12k_dp_rx_tid *rx_tid,
+ 					    u32 cipher, enum set_key_cmd key_cmd);
++void ath12k_wifi7_dp_rx_reoq_reset(struct ath12k_dp *dp,
++				   struct ath12k_dp_rx_tid *rx_tid,
++				   enum hal_pn_type pn_type);
+ int ath12k_wifi7_dp_rx_assign_reoq(struct ath12k_base *ab, struct ath12k_dp_peer *dp_peer,
+ 				   struct ath12k_dp_rx_tid *rx_tid,
+ 				   u16 ssn, enum hal_pn_type pn_type);
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
+@@ -136,7 +136,8 @@ int ath12k_wifi7_dp_tx(struct ath12k_pdev_dp *dp_pdev, struct ath12k_link_vif *a
+ 	bool is_null_frame = false;
+ 	bool eapol_encap_done = false;
+ 
+-	if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags))
++	if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags) ||
++	    test_bit(ATH12K_FLAG_UMAC_RESET, &ab->dev_flags))
+ 		return -ESHUTDOWN;
+ 
+ 	if (!(info->flags & IEEE80211_TX_CTL_HW_80211_ENCAP) &&
+--- a/drivers/net/wireless/ath/ath12k/wifi7/hal.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/hal.c
+@@ -178,6 +178,20 @@ void ath12k_wifi7_hal_ds_set_indices(struct ath12k_base *ab,
+ }
+ #endif
+ 
++void ath12k_wifi7_hal_srng_hw_disable(struct ath12k_base *ab, struct hal_srng *srng)
++{
++	u32 reg = srng->hwreg_base[HAL_SRNG_REG_GRP_R0];
++	u32 val;
++
++	if (srng->ring_dir == HAL_SRNG_DIR_SRC)
++		reg += HAL_TCL1_RING_MISC_OFFSET(&ab->hal);
++	else
++		reg += ath12k_wifi7_hal_reo1_ring_misc_offset(&ab->hal);
++
++	val = ath12k_hif_read32(ab, reg);
++	ath12k_hif_write32(ab, reg, val & ~HAL_TCL1_RING_MISC_SRNG_ENABLE);
++}
++
+ void ath12k_wifi7_hal_ce_dst_setup(struct ath12k_base *ab,
+ 				   struct hal_srng *srng, int ring_num)
+ {
+--- a/drivers/net/wireless/ath/ath12k/wifi7/hal.h
++++ b/drivers/net/wireless/ath/ath12k/wifi7/hal.h
+@@ -536,6 +536,7 @@ void ath12k_wifi7_hal_ce_dst_setup(struct ath12k_base *ab,
+ 				   struct hal_srng *srng, int ring_num);
+ void ath12k_wifi7_hal_srng_dst_hw_init(struct ath12k_base *ab,
+ 				       struct hal_srng *srng);
++void ath12k_wifi7_hal_srng_hw_disable(struct ath12k_base *ab, struct hal_srng *srng);
+ void ath12k_wifi7_hal_srng_src_hw_init(struct ath12k_base *ab,
+ 				       struct hal_srng *srng);
+ void ath12k_wifi7_hal_set_umac_srng_ptr_addr(struct ath12k_base *ab,
+--- a/drivers/net/wireless/ath/ath12k/wifi7/hal_qcn9274.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/hal_qcn9274.c
+@@ -1137,6 +1137,7 @@ const struct hal_ops hal_qcn9274_ops = {
+ 	.rx_desc_get_msdu_payload = ath12k_hal_rx_desc_get_msdu_payload_qcn9274,
+ 	.ce_dst_setup = ath12k_wifi7_hal_ce_dst_setup,
+ 	.srng_src_hw_init = ath12k_wifi7_hal_srng_src_hw_init,
++	.srng_hw_disable = ath12k_wifi7_hal_srng_hw_disable,
+ 	.srng_dst_hw_init = ath12k_wifi7_hal_srng_dst_hw_init,
+ 	.set_umac_srng_ptr_addr = ath12k_wifi7_hal_set_umac_srng_ptr_addr,
+ 	.srng_update_shadow_config = ath12k_wifi7_hal_srng_update_shadow_config,
+--- a/drivers/net/wireless/ath/ath12k/wifi7/pci.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/pci.c
+@@ -41,6 +41,19 @@ static const struct pci_device_id ath12k_wifi7_pci_id_table[] = {
+ MODULE_DEVICE_TABLE(pci, ath12k_wifi7_pci_id_table);
+ 
+ /* TODO: revisit IRQ mapping for new SRNG's */
++static const struct ath12k_msi_config ath12k_wifi7_msi_config[];
++
++static const struct ath12k_msi_config ath12k_wifi7_msi_config_32 = {
++	.fallback = &ath12k_wifi7_msi_config[0],
++	.total_vectors = 32,
++	.total_users = 3,
++	.users = (struct ath12k_msi_user[]) {
++		{ .name = "MHI", .num_vectors = 3, .base_vector = 0 },
++		{ .name = "CE", .num_vectors = 5, .base_vector = 3 },
++		{ .name = "DP", .num_vectors = 16, .base_vector = 8 },
++	},
++};
++
+ static const struct ath12k_msi_config ath12k_wifi7_msi_config[] = {
+ 	{
+ 		.total_vectors = 16,
+@@ -106,7 +119,9 @@ static int ath12k_wifi7_pci_probe(struct pci_dev *pdev,
+ 
+ 	switch (pci_dev->device) {
+ 	case QCN9274_DEVICE_ID:
+-		ab_pci->msi_config = &ath12k_wifi7_msi_config[0];
++		ab_pci->msi_config = ath12k_umac_reset_enabled() ?
++				     &ath12k_wifi7_msi_config_32 :
++				     &ath12k_wifi7_msi_config[0];
+ 		ab->static_window_map = true;
+ 		ab_pci->pci_ops = &ath12k_wifi7_pci_ops_qcn9274;
+ 		/*
