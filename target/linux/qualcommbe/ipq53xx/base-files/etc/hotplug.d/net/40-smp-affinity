@@ -51,7 +51,7 @@ while [ "$ring" -le 4 ]; do
 done
 
 ring=1
-while [ "$ring" -le 3 ]; do
+while [ "$ring" -le 4 ]; do
 	set_named_irq_cpu "wbm2host-tx-completions-ring${ring}$" "$((ring - 1))"
 	ring=$((ring + 1))
 done
