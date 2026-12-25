@@ -22,9 +22,10 @@ peer whose delete is never confirmed keeps its queues until the device
 is torn down (firmware restart), as 324 already does for its ML peer
 id. LUT targets are unchanged.
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/dp.c b/drivers/net/wireless/ath/ath12k/dp.c
 --- a/drivers/net/wireless/ath/ath12k/dp.c
 +++ b/drivers/net/wireless/ath/ath12k/dp.c
-@@ -39,6 +39,12 @@ void ath12k_dp_peer_cleanup(struct ath12
+@@ -39,6 +39,12 @@ void ath12k_dp_peer_cleanup(struct ath12k *ar, int vdev_id, const u8 *addr)
  		return;
  	}
  
@@ -37,7 +38,7 @@ id. LUT targets are unchanged.
  	ath12k_dp_rx_peer_tid_cleanup(ar, peer);
  	peer->dp_peer->dp_setup_done = false;
  	spin_unlock_bh(&dp->dp_lock);
-@@ -1516,6 +1522,7 @@ static int ath12k_dp_setup(struct ath12k
+@@ -1516,6 +1522,7 @@ static int ath12k_dp_setup(struct ath12k_base *ab)
  	mutex_init(&dp->link_peer_rhash_tbl_lock);
  
  	dp->reo_cmd_cache_flush_count = 0;
@@ -45,6 +46,7 @@ id. LUT targets are unchanged.
  	dp->idle_link_rbm =
  			ath12k_hal_get_idle_link_rbm(&ab->hal, ab->device_id);
  
+diff --git a/drivers/net/wireless/ath/ath12k/dp.h b/drivers/net/wireless/ath/ath12k/dp.h
 --- a/drivers/net/wireless/ath/ath12k/dp.h
 +++ b/drivers/net/wireless/ath/ath12k/dp.h
 @@ -479,6 +479,13 @@ struct ath12k_dp {
@@ -61,9 +63,10 @@ id. LUT targets are unchanged.
  	/* protects access to below fields,
  	 * - reo_cmd_update_rx_queue_list
  	 * - reo_cmd_cache_flush_list
+diff --git a/drivers/net/wireless/ath/ath12k/dp_peer.c b/drivers/net/wireless/ath/ath12k/dp_peer.c
 --- a/drivers/net/wireless/ath/ath12k/dp_peer.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_peer.c
-@@ -148,6 +148,10 @@ void ath12k_dp_link_peer_unmap_event(str
+@@ -148,6 +148,10 @@ void ath12k_dp_link_peer_unmap_event(struct ath12k_base *ab, u16 peer_id)
  	ath12k_dbg(ab, ATH12K_DBG_DP_HTT, "htt peer unmap vdev %d peer %pM id %d\n",
  		   peer->vdev_id, peer->addr, peer_id);
  
@@ -74,9 +77,10 @@ id. LUT targets are unchanged.
  	ath12k_dp_link_peer_free(peer);
  	wake_up(&ab->peer_mapping_wq);
  
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/ath12k/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
-@@ -356,6 +356,7 @@ void ath12k_dp_init_rx_tid_rxq(struct at
+@@ -356,6 +356,7 @@ void ath12k_dp_init_rx_tid_rxq(struct ath12k_dp_rx_tid_rxq *rx_tid_rxq,
  {
  	rx_tid_rxq->tid = rx_tid->tid;
  	rx_tid_rxq->active = active;
@@ -84,7 +88,7 @@ id. LUT targets are unchanged.
  	rx_tid_rxq->qbuf = rx_tid->qbuf;
  }
  EXPORT_SYMBOL(ath12k_dp_init_rx_tid_rxq);
-@@ -401,6 +402,8 @@ void ath12k_dp_rx_reo_cmd_list_cleanup(s
+@@ -401,6 +402,8 @@ void ath12k_dp_rx_reo_cmd_list_cleanup(struct ath12k_base *ab)
  		kfree(cmd);
  	}
  	spin_unlock_bh(&dp->reo_cmd_lock);
@@ -93,7 +97,7 @@ id. LUT targets are unchanged.
  }
  
  void ath12k_dp_reo_cmd_free(struct ath12k_dp *dp, void *ctx,
-@@ -490,6 +493,14 @@ void ath12k_dp_rx_tid_del_func(struct at
+@@ -490,6 +493,14 @@ void ath12k_dp_rx_tid_del_func(struct ath12k_dp *dp, void *ctx,
  	/* Flush and invalidate aged REO desc from HW cache */
  	list_for_each_entry_safe(elem, tmp, &dp->reo_cmd_cache_flush_list,
  				 list) {
@@ -108,7 +112,7 @@ id. LUT targets are unchanged.
  		if (dp->reo_cmd_cache_flush_count > ATH12K_DP_RX_REO_DESC_FREE_THRES ||
  		    time_after(jiffies, elem->ts +
  			       msecs_to_jiffies(ATH12K_DP_RX_REO_DESC_FREE_TIMEOUT_MS))) {
-@@ -590,6 +601,7 @@ static int ath12k_dp_prepare_reo_update_
+@@ -590,6 +601,7 @@ static int ath12k_dp_prepare_reo_update_elem(struct ath12k_dp *dp,
  
  	ath12k_dp_init_rx_tid_rxq(&elem->rx_tid, rx_tid,
  				  (peer->rx_tid_active_bitmask & (1 << rx_tid->tid)));
@@ -116,6 +120,7 @@ id. LUT targets are unchanged.
  
  	spin_lock_bh(&dp->reo_rxq_flush_lock);
  	list_add_tail(&elem->list, &dp->reo_cmd_update_rx_queue_list);
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.h b/drivers/net/wireless/ath/ath12k/dp_rx.h
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.h
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.h
 @@ -38,9 +38,13 @@ struct ath12k_dp_rx_tid {

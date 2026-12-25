@@ -19,9 +19,10 @@ as the HTT completion path already does. It is expected when a station
 leaves with frames in flight (issue #86's "failed to find the peer with
 peer_id" bursts).
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
-@@ -1624,6 +1624,10 @@ static int ath12k_wifi7_dp_rx_h_null_q_d
+@@ -1624,6 +1624,10 @@ static int ath12k_wifi7_dp_rx_h_null_q_desc(struct ath12k_pdev_dp *dp_pdev,
  	if (rxcb->is_continuation)
  		return -EINVAL;
  
@@ -32,7 +33,7 @@ peer_id" bursts).
  	if (!rx_info->msdu_done) {
  		ath12k_warn(ab,
  			    "msdu_done bit not set in null_q_des processing\n");
-@@ -1681,6 +1685,11 @@ static bool ath12k_wifi7_dp_rx_h_tkip_mi
+@@ -1681,6 +1685,11 @@ static bool ath12k_wifi7_dp_rx_h_tkip_mic_err(struct ath12k_pdev_dp *dp_pdev,
  	rxcb->is_first_msdu = rx_info->is_first_msdu;
  	rxcb->is_last_msdu = rx_info->is_last_msdu;
  
@@ -44,7 +45,7 @@ peer_id" bursts).
  	if ((hal_rx_desc_sz + l3pad_bytes + msdu_len) > DP_RX_BUFFER_SIZE) {
  		ath12k_dbg(ab, ATH12K_DBG_DATA,
  			   "invalid msdu len in tkip mic err %u\n", msdu_len);
-@@ -2016,6 +2025,18 @@ int ath12k_wifi7_dp_rx_process_wbm_err(s
+@@ -2016,6 +2025,18 @@ int ath12k_wifi7_dp_rx_process_wbm_err(struct ath12k_dp *dp,
  			continue;
  		}
  
@@ -63,9 +64,10 @@ peer_id" bursts).
  		if (!skb_queue_empty(&scatter_msdu_list)) {
  			struct sk_buff *msdu;
  
+diff --git a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
 --- a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
-@@ -859,7 +859,8 @@ static void ath12k_wifi7_dp_tx_complete_
+@@ -859,7 +859,8 @@ static void ath12k_wifi7_dp_tx_complete_msdu(struct ath12k_pdev_dp *dp_pdev,
  
  	peer = ath12k_dp_link_peer_find_by_peerid(dp_pdev, ts->peer_id);
  	if (!peer || !peer->sta) {

@@ -18,6 +18,7 @@ disassoc_low_ack=0 workaround already does for every station.
 Atomic bitops are used because kickout events for different links can
 come from different devices, under different ab->base_lock.
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
 --- a/drivers/net/wireless/ath/ath12k/core.h
 +++ b/drivers/net/wireless/ath/ath12k/core.h
 @@ -540,6 +540,13 @@ struct ath12k_sta {
@@ -34,6 +35,7 @@ come from different devices, under different ab->base_lock.
  };
  
  #define ATH12K_HALF_20MHZ_BW	10
+diff --git a/drivers/net/wireless/ath/ath12k/mac.h b/drivers/net/wireless/ath/ath12k/mac.h
 --- a/drivers/net/wireless/ath/ath12k/mac.h
 +++ b/drivers/net/wireless/ath/ath12k/mac.h
 @@ -24,6 +24,8 @@ struct ath12k_generic_iter {
@@ -45,9 +47,10 @@ come from different devices, under different ab->base_lock.
  
  /* Use insanely high numbers to make sure that the firmware implementation
   * won't start, we have the same functionality already in hostapd. Unit
+diff --git a/drivers/net/wireless/ath/ath12k/wmi.c b/drivers/net/wireless/ath/ath12k/wmi.c
 --- a/drivers/net/wireless/ath/ath12k/wmi.c
 +++ b/drivers/net/wireless/ath/ath12k/wmi.c
-@@ -7642,6 +7642,45 @@ static void ath12k_scan_event(struct ath
+@@ -7644,6 +7644,45 @@ static void ath12k_scan_event(struct ath12k_base *ab, struct sk_buff *skb)
  	rcu_read_unlock();
  }
  
@@ -93,7 +96,7 @@ come from different devices, under different ab->base_lock.
  static void ath12k_peer_sta_kickout_event(struct ath12k_base *ab, struct sk_buff *skb)
  {
  	struct wmi_peer_sta_kickout_arg arg = {};
-@@ -7793,6 +7832,10 @@ static void ath12k_peer_sta_kickout_even
+@@ -7795,6 +7834,10 @@ static void ath12k_peer_sta_kickout_event(struct ath12k_base *ab, struct sk_buff
  		}
  		fallthrough;
  	default:

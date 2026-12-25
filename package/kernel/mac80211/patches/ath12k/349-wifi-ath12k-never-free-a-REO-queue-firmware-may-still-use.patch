@@ -15,9 +15,12 @@ and a visible bound:
   until the id was reused or firmware restarted. Release the hold on
   any unmap of the id, before the peer lookup.
 - Count held descriptors in the cache-flush loop and warn, at most once
-  a minute, when more than 256 (about 8 MB) are held, so that firmware
-  that stops confirming deletes shows up instead of quietly using RAM.
+  a minute, when more than 256 are held (about 512 KB: each QoS queue
+  descriptor is a 2 KB allocation, sized for a 1024 BA window at 1663
+  bytes; the queues of about 15 peers), so that firmware that stops
+  confirming deletes shows up instead of quietly using RAM.
 ---
+diff --git a/drivers/net/wireless/ath/ath12k/dp_peer.c b/drivers/net/wireless/ath/ath12k/dp_peer.c
 --- a/drivers/net/wireless/ath/ath12k/dp_peer.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_peer.c
 @@ -138,6 +138,13 @@ void ath12k_dp_link_peer_unmap_event(str
@@ -45,9 +48,10 @@ and a visible bound:
  	ath12k_dp_link_peer_free(peer);
  	wake_up(&ab->peer_mapping_wq);
  
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.c b/drivers/net/wireless/ath/ath12k/dp_rx.c
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
-@@ -459,9 +459,11 @@ EXPORT_SYMBOL(ath12k_dp_rx_process_reo_c
+@@ -614,9 +614,11 @@ EXPORT_SYMBOL(ath12k_dp_rx_process_reo_c
  void ath12k_dp_rx_tid_del_func(struct ath12k_dp *dp, void *ctx,
  			       enum hal_reo_cmd_status status)
  {
@@ -59,7 +63,7 @@ and a visible bound:
  
  	if (status == HAL_REO_CMD_DRAIN) {
  		goto free_desc;
-@@ -480,8 +482,16 @@ void ath12k_dp_rx_tid_del_func(struct at
+@@ -635,8 +637,16 @@ void ath12k_dp_rx_tid_del_func(struct at
  	spin_unlock_bh(&dp->dp_lock);
  
  	elem = kzalloc_obj(*elem, GFP_ATOMIC);
@@ -78,7 +82,7 @@ and a visible bound:
  
  	elem->ts = jiffies;
  	memcpy(&elem->data, rx_tid, sizeof(*rx_tid));
-@@ -498,8 +508,10 @@ void ath12k_dp_rx_tid_del_func(struct at
+@@ -653,8 +663,10 @@ void ath12k_dp_rx_tid_del_func(struct at
  		 * or the device is torn down.
  		 */
  		if (elem->data.peer_id <= DP_MAX_PEER_ID &&
@@ -90,7 +94,7 @@ and a visible bound:
  
  		if (dp->reo_cmd_cache_flush_count > ATH12K_DP_RX_REO_DESC_FREE_THRES ||
  		    time_after(jiffies, elem->ts +
-@@ -523,6 +535,14 @@ void ath12k_dp_rx_tid_del_func(struct at
+@@ -678,6 +690,14 @@ void ath12k_dp_rx_tid_del_func(struct at
  	}
  	spin_unlock_bh(&dp->reo_rxq_flush_lock);
  
@@ -105,14 +109,16 @@ and a visible bound:
  	return;
  free_desc:
  	ath12k_dp_rx_tid_cleanup(ab, &rx_tid->qbuf);
+diff --git a/drivers/net/wireless/ath/ath12k/dp_rx.h b/drivers/net/wireless/ath/ath12k/dp_rx.h
 --- a/drivers/net/wireless/ath/ath12k/dp_rx.h
 +++ b/drivers/net/wireless/ath/ath12k/dp_rx.h
-@@ -71,6 +71,10 @@ struct ath12k_dp_rx_reo_cmd {
+@@ -71,6 +71,11 @@ struct ath12k_dp_rx_reo_cmd {
  
  #define ATH12K_DP_RX_REO_DESC_FREE_THRES  64
  #define ATH12K_DP_RX_REO_DESC_FREE_TIMEOUT_MS 1000
 +/* warn (once a minute) when more REO queue descriptors than this are held
-+ * for peers whose delete firmware has not confirmed (about 8 MB)
++ * for peers whose delete firmware has not confirmed: each QoS descriptor is
++ * a 2 KB allocation, so about 512 KB, the queues of about 15 peers
 + */
 +#define ATH12K_DP_RX_REO_DESC_HOLD_WARN 256
  
