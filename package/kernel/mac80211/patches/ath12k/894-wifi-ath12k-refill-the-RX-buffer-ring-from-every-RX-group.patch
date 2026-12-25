@@ -1,0 +1,69 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 13:13:55 +0530
+Subject: [PATCH] wifi: ath12k: refill the RX buffer ring from every RX group
+
+Only the group that owns the refill interrupt refilled a low RX buffer
+ring, and AHB devices never requested that interrupt. Request it, and
+check the ring whenever an RX group finishes polling. Also fail the probe
+cleanly when the device tree lacks an interrupt.
+
+Based on a patch by ViKing in coolsnowwolf/lede.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/ahb.c
++++ b/drivers/net/wireless/ath/ath12k/ahb.c
+@@ -779,6 +779,12 @@ static int ath12k_ahb_config_ext_irq(struct ath12k_base *ab)
+ 			    num_irq < ATH12K_EXT_IRQ_NUM_MAX)
+ 				irq_grp->irqs[num_irq++] = reo2host_status;
+ 
++			if (ring_mask->host2rxdma[i] & BIT(j) &&
++			    j < ab->hw_params->max_radios &&
++			    num_irq < ATH12K_EXT_IRQ_NUM_MAX)
++				irq_grp->irqs[num_irq++] =
++					host2rxdma_host_buf_ring_mac1 - j;
++
+ 			if (ring_mask->rx_mon_dest[i] & BIT(j) &&
+ 			    num_irq < ATH12K_EXT_IRQ_NUM_MAX)
+ 				irq_grp->irqs[num_irq++] =
+@@ -792,6 +798,11 @@ static int ath12k_ahb_config_ext_irq(struct ath12k_base *ab)
+ 
+ 			irq = platform_get_irq_byname(ab->pdev,
+ 						      irq_name[irq_idx]);
++			if (irq < 0) {
++				ret = irq;
++				ath12k_ahb_free_napi_for_group(irq_grp);
++				goto free_napi_ndev;
++			}
+ 			ab->irq_num[irq_idx] = irq;
+ 			irq_set_status_flags(irq, IRQ_NOAUTOEN | IRQ_DISABLE_UNLAZY);
+ 			ret = devm_request_irq(ab->dev, irq,
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp.c
+@@ -126,16 +126,22 @@ static int ath12k_wifi7_dp_service_srng(struct ath12k_dp *dp,
+ 	if (dp->hw_params->ring_mask->reo_status[grp_id])
+ 		ath12k_wifi7_dp_rx_process_reo_status(dp);
+ 
+-	if (dp->hw_params->ring_mask->host2rxdma[grp_id]) {
++	/* TODO: Implement handler for other interrupts */
++
++done:
++	/* Descriptors recycled during a burst wait on the free list, so refill
++	 * a low ring from every RX group, even when the budget ran out.
++	 */
++	if (dp->hw_params->ring_mask->host2rxdma[grp_id] ||
++	    dp->hw_params->ring_mask->rx[grp_id] ||
++	    dp->hw_params->ring_mask->rx_err[grp_id] ||
++	    dp->hw_params->ring_mask->rx_wbm_rel[grp_id]) {
+ 		struct dp_rxdma_ring *rx_ring = &dp->rx_refill_buf_ring;
+ 		LIST_HEAD(list);
+ 
+ 		ath12k_dp_rx_bufs_replenish(dp, rx_ring, &list, 0);
+ 	}
+ 
+-	/* TODO: Implement handler for other interrupts */
+-
+-done:
+ 	return tot_work_done;
+ }
+ 
