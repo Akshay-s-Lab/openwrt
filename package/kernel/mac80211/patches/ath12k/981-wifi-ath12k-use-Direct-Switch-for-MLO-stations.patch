@@ -1,0 +1,303 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 14:30:00 +0530
+Subject: [PATCH] wifi: ath12k: use Direct Switch for MLO stations
+
+All links of an AP MLD share one virtual port, whose bank finds the
+partner links through the AST of the primary UMAC. Route every link of an
+MLO station to the rings of its primary radio, and map the partner RX
+buffers in both directions, since the PPE recycles them too.
+
+Track the stations that the radio with the rings cannot reach as well. The
+virtual port has to stay on the CPU while one of them is associated, or its
+downlink goes to the wrong radio.
+
+Keep stations with four-address frames on mac80211 and authorize them in
+firmware, as their frames belong to an AP VLAN.
+
+MLO needs ppe_ds_mlo=1 in addition to ppe_ds=1.
+
+Based on work by JiaY-shi <shi05275@163.com>.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/Kconfig
++++ b/drivers/net/wireless/ath/ath12k/Kconfig
+@@ -73,6 +73,7 @@ config ATH12K_PPE_DS_SUPPORT
+ 	depends on ATH12K
+ 	depends on QCOM_PPE=y
+ 	help
+-	  Forward traffic of non-MLO stations on QCN9274 between the PPE and
+-	  the radio without passing through the CPU. The transport stays off
+-	  unless ath12k_wifi7 is loaded with ppe_ds=1.
++	  Forward traffic of stations on QCN9274 between the PPE and the
++	  radio without passing through the CPU. The transport stays off
++	  unless ath12k_wifi7 is loaded with ppe_ds=1. MLO stations also need
++	  ppe_ds_mlo=1.
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -6753,6 +6753,7 @@ static int ath12k_mac_sta_set_4addr(struct wiphy *wiphy, struct ath12k_sta *ahst
+ 	struct ath12k_dp *dp;
+ 	unsigned long links;
+ 	struct ath12k *ar;
++	bool authorized;
+ 	u8 link_id;
+ 	int ret;
+ 
+@@ -6765,6 +6766,19 @@ static int ath12k_mac_sta_set_4addr(struct wiphy *wiphy, struct ath12k_sta *ahst
+ 		arvif = arsta->arvif;
+ 		ahvif = arvif->ahvif;
+ 		ar = arvif->ar;
++		dp = ath12k_ab_to_dp(ar->ab);
++		/* Direct Switch binds RX to the AP netdev, not the per-STA
++		 * AP/VLAN. Withdraw an already authorized peer before using
++		 * four-address forwarding through mac80211.
++		 */
++		if (dp->ops->ds_sta_state) {
++			ret = dp->ops->ds_sta_state(ar, arvif, arsta, false);
++			if (ret) {
++				ath12k_warn(ar->ab, "failed to disable Direct Switch for 4addr peer %pM: %d\n",
++					    arsta->addr, ret);
++				return ret;
++			}
++		}
+ 
+ 		if (arvif->set_wds_vdev_param)
+ 			goto skip_nawds;
+@@ -6804,6 +6818,7 @@ skip_nawds:
+ 		if (peer && peer->dp_peer) {
+ 			peer->dp_peer->ucast_ra_only = true;
+ 			peer->dp_peer->use_4addr = true;
++			authorized = peer->is_authorized;
+ 		} else {
+ 			spin_unlock_bh(&dp->dp_lock);
+ 			ath12k_warn(ar->ab, "failed to find DP peer for %pM\n",
+@@ -6812,6 +6827,22 @@ skip_nawds:
+ 		}
+ 
+ 		spin_unlock_bh(&dp->dp_lock);
++
++		/* Firmware can deliver the four-address EAPOL exchange through
++		 * the unauthenticated-WDS exception path. Once hostapd has
++		 * authorized the peer, explicitly authorize its WDS data path.
++		 */
++		if (ath12k_ahvif_to_vif(ahvif)->type == NL80211_IFTYPE_AP &&
++		    authorized) {
++			ret = ath12k_wmi_set_peer_param(ar, arsta->addr,
++							arvif->vdev_id,
++							WMI_PEER_AUTHORIZE, 1);
++			if (ret) {
++				ath12k_warn(ar->ab, "failed to authorize WDS peer %pM: %d\n",
++					    arsta->addr, ret);
++				return ret;
++			}
++		}
+ 	}
+ 
+ 	return 0;
+@@ -7562,6 +7593,18 @@ static int ath12k_mac_handle_link_sta_state(struct ieee80211_hw *hw,
+ 				    arsta->addr);
+ 			goto exit;
+ 		}
++		/* hostapd can assign the AP/VLAN before the station association
++		 * parameters reach firmware. Reapply WDS after authorization so
++		 * peer association cannot leave the requested mode ineffective.
++		 */
++		if (arsta->ahsta->enable_4addr) {
++			ret = ath12k_mac_sta_set_4addr(hw->wiphy, arsta->ahsta);
++			if (ret) {
++				ath12k_warn(ab, "Failed to restore 4addr station %pM: %d\n",
++					    arsta->addr, ret);
++				goto exit;
++			}
++		}
+ 		if (ath12k_ab_to_dp(ab)->ops->ds_sta_state) {
+ 			int ds_ret;
+ 
+--- a/drivers/net/wireless/ath/ath12k/wifi7/hw.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
+@@ -1179,7 +1179,9 @@ ath12k_wifi7_net_fill_forward_path(struct ieee80211_hw *hw,
+ 				   struct net_device_path_ctx *ctx,
+ 				   struct net_device_path *path)
+ {
+-	if (vif->type != NL80211_IFTYPE_AP)
++	struct ath12k_sta *ahsta = sta ? ath12k_sta_to_ahsta(sta) : NULL;
++
++	if (vif->type != NL80211_IFTYPE_AP || (ahsta && ahsta->enable_4addr))
+ 		return -EOPNOTSUPP;
+ 
+ 	path->type = DEV_PATH_ETHERNET;
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -31,6 +31,10 @@ static bool ath12k_ppe_ds;
+ module_param_named(ppe_ds, ath12k_ppe_ds, bool, 0444);
+ MODULE_PARM_DESC(ppe_ds, "Enable PPE Direct Switch on QCN9274");
+ 
++static bool ath12k_ppe_ds_mlo;
++module_param_named(ppe_ds_mlo, ath12k_ppe_ds_mlo, bool, 0444);
++MODULE_PARM_DESC(ppe_ds_mlo, "Also use PPE Direct Switch for MLO stations");
++
+ bool ath12k_wifi7_ds_hw1_compat(struct ath12k_base *ab)
+ {
+ 	return ab->hw_rev == ATH12K_HW_QCN9274_HW10 &&
+@@ -58,12 +62,13 @@ bool ath12k_wifi7_ds_hw1_registered(struct ath12k_base *ab)
+ enum ath12k_ds_fallback {
+ 	ATH12K_DS_FALLBACK_NONE,
+ 	ATH12K_DS_FALLBACK_MLO,
++	ATH12K_DS_FALLBACK_RADIO,
+ 	ATH12K_DS_FALLBACK_CONTROL,
+ 	ATH12K_DS_FALLBACK_MAX,
+ };
+ 
+ static const char * const ath12k_ds_fallback_names[] = {
+-	"none", "unsupported-mlo", "control-submit",
++	"none", "mlo-disabled", "radio-without-rings", "control-submit",
+ };
+ 
+ struct ath12k_ds_buffer {
+@@ -866,24 +871,29 @@ bad_cookie:
+ static int ath12k_ds_start(struct ath12k_ds *ds)
+ {
+ 	struct ath12k_base *ab = ds->dp->ab;
++	struct ath12k_dp *partner;
+ 	u32 reg, val;
+ 	int i, ret;
+ 
+ 	if (ds->started)
+ 		return ds->stopped || ds->faulted ? -ESHUTDOWN : 0;
+-	reg = HAL_SEQ_WCSS_UMAC_REO_REG + HAL_REO1_DEST_RING_CTRL_IX_0;
+-	val = ath12k_hif_read32(ab, reg);
+-	i = ab->device_id;
+-	if (!test_bit(i, &ds->reo_mapped)) {
+-		ds->reo_map[i] = val & GENMASK(27, 24);
+-		set_bit(i, &ds->reo_mapped);
++	for (i = 0; i < ATH12K_MAX_DEVICES; i++) {
++		partner = ab->ag->dp_hw_grp.dp[i];
++		if (!partner || !partner->ds_rx_bidir)
++			continue;
++		reg = HAL_SEQ_WCSS_UMAC_REO_REG + HAL_REO1_DEST_RING_CTRL_IX_0;
++		val = ath12k_hif_read32(partner->ab, reg);
++		if (!test_bit(i, &ds->reo_mapped)) {
++			ds->reo_map[i] = val & GENMASK(27, 24);
++			set_bit(i, &ds->reo_mapped);
++		}
++		val &= ~GENMASK(27, 24);
++		val |= FIELD_PREP(GENMASK(27, 24), 11);
++		ath12k_hif_write32(partner->ab, reg, val);
++		ret = ath12k_dp_rx_htt_ds_cfg(partner->ab);
++		if (ret)
++			return ret;
+ 	}
+-	val &= ~GENMASK(27, 24);
+-	val |= FIELD_PREP(GENMASK(27, 24), 11);
+-	ath12k_hif_write32(ab, reg, val);
+-	ret = ath12k_dp_rx_htt_ds_cfg(ab);
+-	if (ret)
+-		return ret;
+ 	/* REO2PPE_DEST_INFO was added in QCN9274 hw2.0. */
+ 	if (HAL_REO2PPE_DEST_INFO(&ab->hal))
+ 		ath12k_hif_write32(ab, HAL_SEQ_WCSS_UMAC_REO_REG +
+@@ -1029,6 +1039,31 @@ static int ath12k_ds_peer_cpu(struct ath12k_ds *ds,
+ 	return ret;
+ }
+ 
++static struct ath12k_ds *ath12k_ds_find(struct ath12k_hw_group *ag)
++{
++	struct ath12k_dp *dp;
++	int i;
++
++	for (i = 0; i < ATH12K_MAX_DEVICES; i++) {
++		dp = ag->dp_hw_grp.dp[i];
++		if (dp && dp->ds)
++			return dp->ds;
++	}
++	return NULL;
++}
++
++static struct ath12k_link_vif *
++ath12k_ds_primary_arvif(struct ath12k *ar, struct ath12k_link_vif *arvif,
++			struct ath12k_sta *ahsta)
++{
++	if (!ath12k_ahsta_to_sta(ahsta)->mlo)
++		return arvif;
++	if (ahsta->primary_link_id >= ATH12K_NUM_MAX_LINKS)
++		return NULL;
++	return wiphy_dereference(ar->ah->hw->wiphy,
++				 arvif->ahvif->link[ahsta->primary_link_id]);
++}
++
+ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 				 struct ath12k_link_vif *arvif,
+ 				 struct ath12k_link_sta *arsta, bool authorized)
+@@ -1037,6 +1072,7 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 	struct ieee80211_sta *sta = ath12k_ahsta_to_sta(ahsta);
+ 	struct ath12k_ds_peer *peer;
+ 	struct ath12k_ds *ds;
++	struct ath12k_link_vif *primary;
+ 	struct wireless_dev *wdev;
+ 	enum ath12k_ds_fallback fallback;
+ 	bool direct;
+@@ -1044,12 +1080,23 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 
+ 	if (arvif->ahvif->vif->type != NL80211_IFTYPE_AP)
+ 		return 0;
+-	/* AHB and MLO peers keep the ordinary WiFi/PPE path. */
+-	ds = ath12k_ab_to_dp(ar->ab)->ds;
+-	if (!ds)
++	if (ahsta->enable_4addr)
+ 		return 0;
+ 	lockdep_assert_wiphy(ar->ah->hw->wiphy);
+-	fallback = sta->mlo ? ATH12K_DS_FALLBACK_MLO : ATH12K_DS_FALLBACK_NONE;
++	primary = ath12k_ds_primary_arvif(ar, arvif, ahsta);
++	ds = primary && primary->ar ? ath12k_ab_to_dp(primary->ar->ab)->ds : NULL;
++	fallback = ATH12K_DS_FALLBACK_NONE;
++	if (sta->mlo && !ath12k_ppe_ds_mlo)
++		fallback = ATH12K_DS_FALLBACK_MLO;
++	/* All links of an AP MLD share one VP. A station that the radio with
++	 * the DS rings cannot reach keeps the whole VP on the CPU.
++	 */
++	if (!ds) {
++		fallback = ATH12K_DS_FALLBACK_RADIO;
++		ds = ath12k_ds_find(ar->ab->ag);
++	}
++	if (!ds)
++		return 0;
+ 	mutex_lock(&ds->control_lock);
+ 	if (ds->stopped || ds->faulted)
+ 		goto unlock;
+@@ -1059,7 +1106,7 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 		    ether_addr_equal(peer->addr, arsta->addr)) {
+ 			peer->authorized |= authorized;
+ 			if (authorized && !peer->enabled && !fallback) {
+-				port = ath12k_ds_bind_vif(ds, arvif);
++				port = ath12k_ds_bind_vif(ds, primary);
+ 				if (port < 0) {
+ 					ret = port;
+ 					goto peer_fault;
+@@ -1101,7 +1148,7 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 		ret = ath12k_ds_route_vif(ds, arvif->ahvif, false);
+ 		goto unlock;
+ 	}
+-	port = ath12k_ds_bind_vif(ds, arvif);
++	port = ath12k_ds_bind_vif(ds, primary);
+ 	if (port < 0) {
+ 		ret = port;
+ 		goto peer_fault;
+@@ -1147,9 +1194,6 @@ int ath12k_wifi7_ds_sta_state(struct ath12k *ar,
+ 		return ath12k_ds_peer_update(ar, arvif, arsta, true);
+ 	if (arvif->ahvif->vif->type != NL80211_IFTYPE_AP)
+ 		return 0;
+-	ds = ath12k_ab_to_dp(ar->ab)->ds;
+-	if (!ds)
+-		return 0;
+ 	lockdep_assert_wiphy(ar->ah->hw->wiphy);
+ 	/* Primary/link maps may already have changed at teardown. */
+ 	for (i = 0; i < ATH12K_MAX_DEVICES; i++) {
+@@ -1458,6 +1502,8 @@ int ath12k_wifi7_ds_setup(struct ath12k_dp *dp)
+ 
+ 	if (!ath12k_ppe_ds || !qcom_ppe_ds_available())
+ 		return 0;
++	if (dp->ab->hw_rev == ATH12K_HW_IPQ5332_HW10)
++		dp->ds_rx_bidir = ath12k_ppe_ds_mlo;
+ 	if (dp->ab->hw_rev != ATH12K_HW_QCN9274_HW10 &&
+ 	    dp->ab->hw_rev != ATH12K_HW_QCN9274_HW20)
+ 		return 0;
