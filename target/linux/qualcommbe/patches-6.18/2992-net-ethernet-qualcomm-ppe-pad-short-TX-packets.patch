@@ -1,0 +1,39 @@
+From: ViKing <viking.yfy@qq.com>
+Subject: [PATCH] net: ethernet: qualcomm: ppe: pad short TX packets
+
+QSDK pads packets to at least 49 bytes before handing them to EDMA on
+IPQ53xx (NSS_DP_TX_SMALL_PACKET_WAR). MAC padding happens too late to
+satisfy that requirement, and an untagged ARP request is only 42 bytes.
+
+Use the padding variant that does not free the skb on failure, because
+the callers drop it themselves.
+
+[Adapted from coolsnowwolf/lede to this tree's transmit path]
+
+Signed-off-by: ViKing <viking.yfy@qq.com>
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+@@ -739,6 +739,10 @@ enum edma_tx_status edma_tx_ring_xmit(st
+ 	u32 start_idx;
+ 	u32 reg;
+ 
++	/* The caller keeps the skb when the ring cannot take it. */
++	if (unlikely(__skb_put_padto(skb, EDMA_TX_MIN_PKT_SIZE, false)))
++		return EDMA_TX_FAIL;
++
+ 	hw_next_to_use = txdesc_ring->prod_idx;
+ 	start_idx = hw_next_to_use;
+ 
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.h
+@@ -25,6 +25,9 @@
+ #define EDMA_TX_RING_SIZE               2048
+ #define EDMA_TX_RING_SIZE_MASK		(EDMA_TX_RING_SIZE - 1)
+ 
++/* EDMA needs at least 49 bytes, even though the MAC pads short frames. */
++#define EDMA_TX_MIN_PKT_SIZE		49
++
+ /* Max segment processing capacity of HW for TSO. */
+ #define EDMA_TX_TSO_SEG_MAX		32
+ 
