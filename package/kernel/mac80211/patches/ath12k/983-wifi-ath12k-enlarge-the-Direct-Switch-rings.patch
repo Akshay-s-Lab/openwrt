@@ -8,7 +8,7 @@ Qualcomm Networking SDK uses 2048 to 8192 entries towards the radio, up to
 16384 from it and at least 8192 completions, and names their size as a
 limit of the downlink speed.
 
-Use 8192 buffers, which take about 20 MB. Half of them fit the ring towards
+Use 8192 buffers, which take about 34 MB. Half of them fit the ring towards
 the radio, so as many can be in flight. The completion ring has room for all
 of them, and the ring from the radio for all RX descriptors of a device.
 

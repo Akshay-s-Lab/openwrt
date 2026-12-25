@@ -1,0 +1,74 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 21:00:00 +0530
+Subject: [PATCH] wifi: ath12k: wait only for the pending Direct Switch frames
+
+The removal of an interface waited until the ring was empty. With traffic on
+another interface it may never be, and then the whole transport stopped.
+Wait for the frames that were in the ring at the start.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -1010,6 +1010,31 @@
+ 	return ret;
+ }
+ 
++static bool ath12k_ds_drain(struct ath12k_ds *ds)
++{
++	struct hal_srng *srng = ath12k_ds_srng(ds, &ds->tcl);
++	u16 mask = ATH12K_DS_TCL_RING_ENTRIES - 1;
++	u16 cons = ath12k_ds_tcl_cons(ds), next;
++	unsigned int pending;
++	int retry;
++
++	if (cons > mask)
++		return false;
++	qcom_ppe_ds_sync(ds->handle);
++	pending = (srng->u.src_ring.hp / srng->entry_size - cons) & mask;
++	for (retry = 0; pending && retry < 200; retry++) {
++		usleep_range(1000, 2000);
++		qcom_ppe_ds_sync(ds->handle);
++		next = ath12k_ds_tcl_cons(ds);
++		if (next > mask)
++			return false;
++		pending -= min_t(unsigned int, pending, (next - cons) & mask);
++		cons = next;
++	}
++
++	return !pending;
++}
++
+ static bool ath12k_ds_vp_owned(const struct ath12k_ds_vp *vp,
+ 			       const struct ath12k_link_vif *arvif)
+ {
+@@ -1041,7 +1066,7 @@
+ 	struct ath12k_ds_vp *vp;
+ 	struct ath12k_ds *ds;
+ 	struct ath12k_dp *dp;
+-	int n, i, ret, retry;
++	int n, i, ret;
+ 	bool fault;
+ 
+ 	for (n = 0; n < ATH12K_MAX_DEVICES; n++) {
+@@ -1102,17 +1127,9 @@
+ 			if (before) {
+ 				vp->closing = true;
+ 				ret = qcom_ppe_ds_vp_route(ds->handle, vp->port, false);
+-				for (retry = 0; !ret && retry < 200; retry++) {
+-					qcom_ppe_ds_sync(ds->handle);
+-					if (ath12k_ds_tcl_cons(ds) ==
+-					    ath12k_ds_srng(ds, &ds->tcl)->u.src_ring.hp /
+-					    ath12k_ds_srng(ds, &ds->tcl)->entry_size) {
+-						vp->drained = true;
+-						break;
+-					}
+-					usleep_range(1000, 2000);
+-				}
+-				if (ret || !vp->drained)
++				if (!ret)
++					vp->drained = ath12k_ds_drain(ds);
++				if (!vp->drained)
+ 					fault = true;
+ 			} else {
+ 				/* Software references end with the interface. The reserved

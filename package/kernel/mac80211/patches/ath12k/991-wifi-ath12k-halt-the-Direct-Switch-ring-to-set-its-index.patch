@@ -1,0 +1,92 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 21:00:00 +0530
+Subject: [PATCH] wifi: ath12k: halt the Direct Switch ring to set its index
+
+After a firmware recovery the PPE goes on at its last index, and the ring
+towards the radio starts at the same one. The driver of the Qualcomm
+Networking SDK halts the ring for that. Without it the hardware may take the
+entries before the new index for frames.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/hal.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/hal.c
+@@ -125,6 +125,27 @@
+ }
+ 
+ #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
++int ath12k_wifi7_hal_ds_tcl_halt(struct ath12k_base *ab, bool halt)
++{
++	u32 reg = HAL_SEQ_WCSS_UMAC_TCL_REG + HAL_TCL1_RING_CMN_CTRL_REG;
++	u32 val = ath12k_hif_read32(ab, reg);
++	int i;
++
++	val &= ~HAL_TCL1_RING_CMN_CTRL_PPE2TCL_HALT;
++	val |= u32_encode_bits(halt, HAL_TCL1_RING_CMN_CTRL_PPE2TCL_HALT);
++	ath12k_hif_write32(ab, reg, val);
++	if (!halt)
++		return 0;
++
++	for (i = 0; i < HAL_DS_TCL_HALT_RETRIES; i++) {
++		usleep_range(10000, 11000);
++		if (ath12k_hif_read32(ab, reg) & HAL_TCL1_RING_CMN_CTRL_PPE2TCL_HALTED)
++			return 0;
++	}
++
++	return -ETIMEDOUT;
++}
++
+ void ath12k_wifi7_hal_ds_disable(struct ath12k_base *ab, struct hal_srng *srng)
+ {
+ 	u32 offset, reg, misc;
+--- a/drivers/net/wireless/ath/ath12k/wifi7/hal.h
++++ b/drivers/net/wireless/ath/ath12k/wifi7/hal.h
+@@ -292,7 +292,11 @@
+ #define HAL_TCL1_RING_CONSR_INT_SETUP_IX1_LOW_THOLD	GENMASK(15, 0)
+ #define HAL_TCL1_RING_MSI1_BASE_MSB_MSI1_ENABLE		BIT(8)
+ #define HAL_TCL1_RING_MSI1_BASE_MSB_ADDR		GENMASK(7, 0)
++#define HAL_TCL1_RING_CMN_CTRL_PPE2TCL_HALT		BIT(10)
++#define HAL_TCL1_RING_CMN_CTRL_PPE2TCL_HALTED		BIT(18)
+ #define HAL_TCL1_RING_CMN_CTRL_DSCP_TID_MAP_PROG_EN	BIT(23)
++
++#define HAL_DS_TCL_HALT_RETRIES				10
+ #define HAL_TCL1_RING_FIELD_DSCP_TID_MAP		GENMASK(31, 0)
+ #define HAL_TCL1_RING_FIELD_DSCP_TID_MAP0		GENMASK(2, 0)
+ #define HAL_TCL1_RING_FIELD_DSCP_TID_MAP1		GENMASK(5, 3)
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -153,12 +153,19 @@
+ static int ath12k_ds_start_indices(void *priv, u16 tcl, u16 reo)
+ {
+ 	struct ath12k_ds *ds = priv;
++	int ret = 0;
+ 
+-	ath12k_wifi7_hal_ds_set_indices(ds->dp->ab,
+-				       ath12k_ds_srng(ds, &ds->tcl), tcl);
+-	ath12k_wifi7_hal_ds_set_indices(ds->dp->ab,
+-				       ath12k_ds_srng(ds, &ds->reo), reo);
+-	return 0;
++	if (tcl)
++		ret = ath12k_wifi7_hal_ds_tcl_halt(ds->dp->ab, true);
++	if (!ret) {
++		ath12k_wifi7_hal_ds_set_indices(ds->dp->ab,
++						ath12k_ds_srng(ds, &ds->tcl), tcl);
++		ath12k_wifi7_hal_ds_set_indices(ds->dp->ab,
++						ath12k_ds_srng(ds, &ds->reo), reo);
++	}
++	if (tcl)
++		ath12k_wifi7_hal_ds_tcl_halt(ds->dp->ab, false);
++	return ret;
+ }
+ 
+ static u16 ath12k_ds_read_index(struct hal_srng *srng, const volatile u32 *addr)
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.h
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.h
+@@ -13,6 +13,7 @@
+ #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
+ void ath12k_wifi7_hal_ds_set_indices(struct ath12k_base *ab,
+ 				    struct hal_srng *srng, u16 index);
++int ath12k_wifi7_hal_ds_tcl_halt(struct ath12k_base *ab, bool halt);
+ void ath12k_wifi7_hal_ds_disable(struct ath12k_base *ab, struct hal_srng *srng);
+ int ath12k_wifi7_ds_stop(struct ath12k_dp *dp);
+ bool ath12k_wifi7_ds_dma_stopped(struct ath12k_dp *dp);
