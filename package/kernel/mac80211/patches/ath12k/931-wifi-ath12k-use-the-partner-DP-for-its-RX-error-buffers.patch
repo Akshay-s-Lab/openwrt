@@ -1,0 +1,23 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 17:30:00 +0530
+Subject: [PATCH] wifi: ath12k: use the partner DP for its RX error buffers
+
+ath12k_wifi7_dp_rx_process_err() takes the pdev index of a REO exception
+from the device that received the frame, but looks it up in the device
+that handles the ring. For a partner device the buffer cookie is then
+rejected, or the pdev is not found, and the buffers are never returned to
+the partner. Look the pdev up in the partner, as the WBM error path does.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -1553,7 +1553,7 @@
+ 
+ 		rcu_read_lock();
+ 
+-		dp_pdev = ath12k_dp_to_pdev_dp(dp, pdev_idx);
++		dp_pdev = ath12k_dp_to_pdev_dp(partner_dp, pdev_idx);
+ 		if (!dp_pdev) {
+ 			rcu_read_unlock();
+ 			continue;

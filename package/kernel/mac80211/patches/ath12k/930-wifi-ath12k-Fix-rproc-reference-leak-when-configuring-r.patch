@@ -1,0 +1,29 @@
+From: Wentao Liang <vulab@iscas.ac.cn>
+Date: Thu, 17 Sep 2026 12:04:43 +0000
+Subject: [PATCH] wifi: ath12k: Fix rproc reference leak when configuring rproc
+ IRQs
+
+ath12k_ahb_configure_rproc() returns the result of
+ath12k_ahb_config_rproc_irq() directly, so a failure there leaves the
+rproc notifier registered and the rproc reference taken by
+ath12k_ahb_get_rproc() unreleased. Route this failure through the error
+path that unregisters the notifier and drops the reference.
+
+Link: https://lore.kernel.org/ath12k/20260917120443.2150370-1-vulab@iscas.ac.cn
+Signed-off-by: Wentao Liang <vulab@iscas.ac.cn>
+---
+--- a/drivers/net/wireless/ath/ath12k/ahb.c
++++ b/drivers/net/wireless/ath/ath12k/ahb.c
+@@ -1206,7 +1206,11 @@
+ 		}
+ 	}
+ 
+-	return ath12k_ahb_config_rproc_irq(ab);
++	ret = ath12k_ahb_config_rproc_irq(ab);
++	if (ret < 0)
++		goto err_unreg_notifier;
++
++	return 0;
+ 
+ err_unreg_notifier:
+ 	ath12k_ahb_unregister_rproc_notifier(ab);

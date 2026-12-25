@@ -1,0 +1,39 @@
+From: Yuanfu Xie <yuanfuxie@stu.pku.edu.cn>
+Date: Fri, 11 Dec 2026 19:20:15 +0000
+Subject: [PATCH] wifi: ath12k: init userpd completions before enabling IRQs
+
+ath12k_ahb_config_rproc_irq() requests the three UserPD threaded
+interrupts in a loop and initializes ab_ahb->userpd_spawned,
+userpd_ready and userpd_stopped only after the loop. An interrupt that
+arrives in that window calls complete() on a completion whose wait.lock
+and task_list have not been initialized.
+
+[Akshay: the rootPD crash notifier of this tree completes them as well,
+so initialize them before it is registered.]
+
+Link: https://lore.kernel.org/ath12k/20261211192015.2236521-1-yuanfuxie@stu.pku.edu.cn
+Signed-off-by: Yuanfu Xie <yuanfuxie@stu.pku.edu.cn>
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/ahb.c
++++ b/drivers/net/wireless/ath/ath12k/ahb.c
+@@ -992,9 +992,6 @@
+ 		return dev_err_probe(&ab->pdev->dev, PTR_ERR(ab_ahb->stop_state),
+ 				     "Failed to acquire stop state\n");
+ 
+-	init_completion(&ab_ahb->userpd_spawned);
+-	init_completion(&ab_ahb->userpd_ready);
+-	init_completion(&ab_ahb->userpd_stopped);
+ 	return 0;
+ }
+ 
+@@ -1113,6 +1110,9 @@
+ 
+ 	ab_ahb->root_pd_nb.notifier_call = ath12k_ahb_root_pd_state_notifier;
+ 	init_completion(&ab_ahb->rootpd_ready);
++	init_completion(&ab_ahb->userpd_spawned);
++	init_completion(&ab_ahb->userpd_ready);
++	init_completion(&ab_ahb->userpd_stopped);
+ 
+ 	ab_ahb->root_pd_notifier = qcom_register_ssr_notifier(ab_ahb->tgt_rproc->name,
+ 							      &ab_ahb->root_pd_nb);
