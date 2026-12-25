@@ -1,0 +1,141 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 12:16:15 +0530
+Subject: [PATCH] wifi: ath12k: use cacheable memory for the REO and TX completion rings
+
+The CPU reads every entry of these rings, and on a SoC without coherent
+DMA each read of coherent memory is uncached. Allocate them with
+dma_alloc_noncoherent() and invalidate the entries posted by the hardware
+when access to the ring begins. The CPU never writes to the entries.
+
+Based on "allocate dst ring descriptors from cacheable memory" in
+Qualcomm's tree.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/dp.c
++++ b/drivers/net/wireless/ath/ath12k/dp.c
+@@ -142,8 +142,12 @@ void ath12k_dp_srng_cleanup(struct ath12k_base *ab, struct dp_srng *ring)
+ 	if (!ring->vaddr_unaligned)
+ 		return;
+ 
+-	dma_free_coherent(ab->dev, ring->size, ring->vaddr_unaligned,
+-			  ring->paddr_unaligned);
++	if (ring->cached)
++		dma_free_noncoherent(ab->dev, ring->size, ring->vaddr_unaligned,
++				     ring->paddr_unaligned, DMA_BIDIRECTIONAL);
++	else
++		dma_free_coherent(ab->dev, ring->size, ring->vaddr_unaligned,
++				  ring->paddr_unaligned);
+ 
+ 	ring->vaddr_unaligned = NULL;
+ }
+@@ -265,6 +269,14 @@ static void ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
+ 	ring_params->flags |= HAL_SRNG_FLAGS_MSI_INTR;
+ }
+ 
++static bool ath12k_dp_srng_is_cached(struct ath12k_base *ab,
++				     enum hal_ring_type type, int ring_num)
++{
++	return type == HAL_REO_DST ||
++	       (type == HAL_WBM2SW_RELEASE &&
++		ab->hw_params->hw_ops->dp_srng_is_tx_comp_ring(ring_num));
++}
++
+ int ath12k_dp_srng_setup(struct ath12k_base *ab, struct dp_srng *ring,
+ 			 enum hal_ring_type type, int ring_num,
+ 			 int mac_id, int num_entries)
+@@ -281,9 +293,16 @@ int ath12k_dp_srng_setup(struct ath12k_base *ab, struct dp_srng *ring,
+ 		num_entries = max_entries;
+ 
+ 	ring->size = (num_entries * entry_sz) + HAL_RING_BASE_ALIGN - 1;
+-	ring->vaddr_unaligned = dma_alloc_coherent(ab->dev, ring->size,
+-						   &ring->paddr_unaligned,
+-						   GFP_KERNEL);
++	ring->cached = ath12k_dp_srng_is_cached(ab, type, ring_num);
++	if (ring->cached)
++		ring->vaddr_unaligned = dma_alloc_noncoherent(ab->dev, ring->size,
++							      &ring->paddr_unaligned,
++							      DMA_BIDIRECTIONAL,
++							      GFP_KERNEL);
++	else
++		ring->vaddr_unaligned = dma_alloc_coherent(ab->dev, ring->size,
++							   &ring->paddr_unaligned,
++							   GFP_KERNEL);
+ 	if (!ring->vaddr_unaligned)
+ 		return -ENOMEM;
+ 
+@@ -294,6 +313,8 @@ int ath12k_dp_srng_setup(struct ath12k_base *ab, struct dp_srng *ring,
+ 	params.ring_base_vaddr = ring->vaddr;
+ 	params.ring_base_paddr = ring->paddr;
+ 	params.num_entries = num_entries;
++	if (ring->cached)
++		params.flags |= HAL_SRNG_FLAGS_CACHED;
+ 	ath12k_dp_srng_msi_setup(ab, &params, type, ring_num + mac_id);
+ 
+ 	switch (type) {
+--- a/drivers/net/wireless/ath/ath12k/dp.h
++++ b/drivers/net/wireless/ath/ath12k/dp.h
+@@ -37,6 +37,7 @@ struct dp_srng {
+ 	dma_addr_t paddr;
+ 	int size;
+ 	u32 ring_id;
++	bool cached;
+ };
+ 
+ struct dp_rxdma_mon_ring {
+--- a/drivers/net/wireless/ath/ath12k/hal.c
++++ b/drivers/net/wireless/ath/ath12k/hal.c
+@@ -493,6 +493,22 @@ void *ath12k_hal_srng_src_get_next_reaped(struct ath12k_base *ab,
+ 	return desc;
+ }
+ 
++static void ath12k_hal_srng_dst_sync(struct ath12k_base *ab, struct hal_srng *srng)
++{
++	u32 tp = srng->u.dst_ring.tp;
++	u32 hp = srng->u.dst_ring.cached_hp;
++	u32 end = hp < tp ? srng->ring_size : hp;
++
++	if (tp == hp)
++		return;
++
++	dma_sync_single_for_cpu(ab->dev, srng->ring_base_paddr + tp * sizeof(u32),
++				(end - tp) * sizeof(u32), DMA_FROM_DEVICE);
++	if (hp && hp < tp)
++		dma_sync_single_for_cpu(ab->dev, srng->ring_base_paddr,
++					hp * sizeof(u32), DMA_FROM_DEVICE);
++}
++
+ void ath12k_hal_srng_access_begin(struct ath12k_base *ab, struct hal_srng *srng)
+ {
+ 	u32 hp;
+@@ -512,6 +528,9 @@ void ath12k_hal_srng_access_begin(struct ath12k_base *ab, struct hal_srng *srng)
+ 			 */
+ 			dma_rmb();
+ 		}
++
++		if (srng->flags & HAL_SRNG_FLAGS_CACHED)
++			ath12k_hal_srng_dst_sync(ab, srng);
+ 	}
+ }
+ EXPORT_SYMBOL(ath12k_hal_srng_access_begin);
+@@ -615,6 +634,10 @@ int ath12k_hal_srng_setup(struct ath12k_base *ab, enum hal_ring_type type,
+ 
+ 	memset(srng->ring_base_vaddr, 0,
+ 	       (srng->entry_size * srng->num_entries) << 2);
++	if (srng->flags & HAL_SRNG_FLAGS_CACHED)
++		dma_sync_single_for_device(ab->dev, srng->ring_base_paddr,
++					   srng->ring_size * sizeof(u32),
++					   DMA_BIDIRECTIONAL);
+ 
+ 	if (srng->ring_dir == HAL_SRNG_DIR_SRC) {
+ 		srng->u.src_ring.hp = 0;
+--- a/drivers/net/wireless/ath/ath12k/hal.h
++++ b/drivers/net/wireless/ath/ath12k/hal.h
+@@ -849,6 +849,7 @@ struct hal_wbm_link_desc {
+ #define HAL_SRNG_FLAGS_LOW_THRESH_INTR_EN	0x00010000
+ #define HAL_SRNG_FLAGS_MSI_INTR			0x00020000
+ #define HAL_SRNG_FLAGS_HIGH_THRESH_INTR_EN	0x00080000
++#define HAL_SRNG_FLAGS_CACHED			0x20000000
+ #define HAL_SRNG_FLAGS_LMAC_RING		0x80000000
+ 
+ /* Common SRNG ring structure for source and destination rings */
