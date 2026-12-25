@@ -1,0 +1,73 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 22:00:00 +0530
+Subject: [PATCH] wifi: ath12k: relay Direct Switch frames inside a network
+
+A frame from one station to another of the same network went to the PPE and
+came back to the bridge, which does not send it out of the port it came from.
+Keep the unicast ones on the ordinary path, as on the first hardware version.
+Hand the others to mac80211 when the PPE returns them. It relays them, unless
+the stations of the network are isolated.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -80,12 +80,10 @@
+ 	if (!skb)
+ 		return -ENOMEM;
+ 	info = skb_put(skb, sizeof(*info));
+-	/* QSDK RXOLE override: REO destination 6 is REO2PPE. Keep raw,
+-	 * native-Wi-Fi and IP fragments on the ordinary receive path.
++	/* QSDK RXOLE override: REO destination 6 is REO2PPE. Keep intra-BSS,
++	 * raw, native-Wi-Fi and IP fragments on the ordinary receive path.
+ 	 */
+-	flags = 0x19 | BIT(8) | (6 << 9) | BIT(16) | BIT(17) | BIT(18);
+-	if (ab->hw_rev == ATH12K_HW_QCN9274_HW10)
+-		flags |= BIT(15);
++	flags = 0x19 | BIT(8) | (6 << 9) | BIT(15) | BIT(16) | BIT(17) | BIT(18);
+ 	*info = cpu_to_le32(flags);
+ 	ret = ath12k_htc_send(&ab->htc, dp->eid, skb);
+ 	if (ret)
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -359,6 +359,32 @@
+ 	ath12k_ds_fault(priv);
+ }
+ 
++static bool ath12k_ds_rx_exception(struct net_device *dev, struct sk_buff *skb)
++{
++	struct ieee80211_rx_status *status = IEEE80211_SKB_RXCB(skb);
++	const struct ethhdr *eth = (const struct ethhdr *)skb->data;
++	struct wireless_dev *wdev = dev->ieee80211_ptr;
++	struct ieee80211_sta *sta;
++	struct ieee80211_hw *hw;
++
++	if (!wdev || skb->len < ETH_HLEN)
++		return false;
++	hw = wiphy_to_ieee80211_hw(wdev->wiphy);
++	sta = ieee80211_find_sta_by_ifaddr(hw, eth->h_source, dev->dev_addr);
++	if (!sta)
++		return false;
++
++	memset(status, 0, sizeof(*status));
++	while (!hw->wiphy->bands[status->band])
++		status->band++;
++	status->flag = RX_FLAG_8023 | RX_FLAG_DECRYPTED | RX_FLAG_PN_VALIDATED |
++		       RX_FLAG_DUP_VALIDATED | RX_FLAG_NO_SIGNAL_VAL |
++		       RX_FLAG_SKIP_MONITOR;
++	ieee80211_rx_napi(hw, sta, skb, NULL);
++
++	return true;
++}
++
+ static const struct qcom_ppe_ds_ops ath12k_ds_ops = {
+ 	.set_start_indices = ath12k_ds_start_indices,
+ 	.get_tcl_cons = ath12k_ds_tcl_cons,
+@@ -368,6 +394,7 @@
+ 	.refill = ath12k_ds_refill,
+ 	.release = ath12k_ds_release,
+ 	.fault = ath12k_ds_transport_fault,
++	.rx_exception = ath12k_ds_rx_exception,
+ };
+ 
+ static int ath12k_ds_stats_show(struct seq_file *seq, void *unused)

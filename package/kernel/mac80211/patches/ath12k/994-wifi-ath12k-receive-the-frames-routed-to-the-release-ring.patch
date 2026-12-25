@@ -1,0 +1,25 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 22:00:00 +0530
+Subject: [PATCH] wifi: ath12k: receive the frames routed to the release ring
+
+The firmware routes EAPOL frames to the release ring for Direct Switch, but
+the handler freed each frame that is not an error, so no station could have
+finished its handshake. Deliver the frames that REO sends there on purpose.
+The vendor driver has no such filter.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -2053,7 +2053,10 @@
+ 			budget--;
+ 
+ 		if (err_info.push_reason !=
+-		    HAL_REO_DEST_RING_PUSH_REASON_ERR_DETECTED) {
++		    HAL_REO_DEST_RING_PUSH_REASON_ERR_DETECTED &&
++		    !(err_info.err_rel_src == HAL_WBM_REL_SRC_MODULE_REO &&
++		      err_info.push_reason ==
++		      HAL_REO_DEST_RING_PUSH_REASON_ROUTING_INSTRUCTION)) {
+ 			dev_kfree_skb_any(msdu);
+ 			continue;
+ 		}

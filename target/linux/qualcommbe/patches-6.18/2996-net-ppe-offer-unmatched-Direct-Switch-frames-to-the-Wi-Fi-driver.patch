@@ -1,0 +1,134 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 22:00:00 +0530
+Subject: [PATCH] net: ppe: offer unmatched Direct Switch frames to the Wi-Fi driver
+
+A frame without a matching flow went straight to the bridge, which does not
+send it back out of the port it came from. Let the Wi-Fi driver take it, so
+that mac80211 can relay it to the other stations of the same network.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
+@@ -794,6 +794,10 @@
+ 		napi_disable(&ds->napi);
+ 		ds->napi_enabled = false;
+ 	}
++	for (i = 0; i < PPE_VP_SLOTS; i++)
++		if (ds->allocated_vps & BIT(i))
++			ppe_vp_rx_exception_set(ds->provider->ppe_dev,
++						PPE_VP_PORT_BASE + i, NULL);
+ 	/* The fault IRQ is the last other reader of the client callbacks. */
+ 	spin_lock_irqsave(&ppe_ds_fault_lock, flags);
+ 	ds->cfg.ops = NULL;
+@@ -931,8 +935,11 @@
+ 	if (ret)
+ 		return ret;
+ 	for (i = 0; i < PPE_VP_SLOTS; i++)
+-		if (ds->allocated_vps & BIT(i))
++		if (ds->allocated_vps & BIT(i)) {
++			ppe_vp_rx_exception_set(ds->provider->ppe_dev,
++						PPE_VP_PORT_BASE + i, NULL);
+ 			ppe_vp_put(ds->provider->ppe_dev, PPE_VP_PORT_BASE + i);
++		}
+ 	mutex_lock(&ppe_ds_lock);
+ 	spin_lock_irqsave(&ppe_ds_fault_lock, flags);
+ 	ds->provider->nodes[ds->ring - 1] = NULL;
+@@ -969,6 +976,8 @@
+ 			vp = -EALREADY;
+ 		} else {
+ 			ds->allocated_vps |= BIT(vp - PPE_VP_PORT_BASE);
++			ppe_vp_rx_exception_set(ds->provider->ppe_dev, vp,
++						ds->cfg.ops->rx_exception);
+ 		}
+ 	}
+ unlock:
+@@ -1016,6 +1025,7 @@
+ 	ret = ppe_vp_queue_set(ds->provider->ppe_dev, vp, -1, 0);
+ 	if (!ret) {
+ 		ds->allocated_vps &= ~BIT(i);
++		ppe_vp_rx_exception_set(ds->provider->ppe_dev, vp, NULL);
+ 		ppe_vp_put(ds->provider->ppe_dev, vp);
+ 	}
+ unlock:
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_vp.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_vp.c
+@@ -67,6 +67,7 @@
+ 	bool hook_registered;
+ 	bool poisoned;
+ 	bool miss_disabled;
++	bool (*rx_exception)(struct net_device *dev, struct sk_buff *skb);
+ };
+ 
+ struct ppe_vp {
+@@ -532,6 +533,7 @@
+ bool ppe_vp_rx_fallback(struct ppe_device *ppe_dev, int vp, struct sk_buff *skb)
+ {
+ 	struct ppe_vp *vpt = ppe_dev->vp;
++	bool (*rx_exception)(struct net_device *dev, struct sk_buff *skb);
+ 	struct net_device *dev;
+ 	int i = vp - PPE_VP_PORT_BASE;
+ 
+@@ -549,11 +551,29 @@
+ 	 * ingress hook again, including after an RPS hand-off.
+ 	 */
+ 	ppe_vp_miss_disable(ppe_dev, vp);
+-	skb->protocol = eth_type_trans(skb, dev);
+-	netif_receive_skb(skb);
++	rx_exception = READ_ONCE(vpt->slots[i].rx_exception);
++	if (!rx_exception || !rx_exception(dev, skb)) {
++		skb->protocol = eth_type_trans(skb, dev);
++		netif_receive_skb(skb);
++	}
+ 	rcu_read_unlock();
+ 
+ 	return true;
++}
++
++void ppe_vp_rx_exception_set(struct ppe_device *ppe_dev, int vp,
++			     bool (*rx_exception)(struct net_device *dev,
++						  struct sk_buff *skb))
++{
++	struct ppe_vp *vpt = ppe_dev->vp;
++	int i = vp - PPE_VP_PORT_BASE;
++
++	if (!vpt || i < 0 || i >= PPE_VP_SLOTS)
++		return;
++
++	WRITE_ONCE(vpt->slots[i].rx_exception, rx_exception);
++	if (!rx_exception)
++		synchronize_net();
+ }
+ 
+ void ppe_vp_miss_disable(struct ppe_device *ppe_dev, int vp)
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_vp.h
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_vp.h
+@@ -58,6 +58,9 @@
+ struct net_device *ppe_vp_dev(struct ppe_device *ppe_dev, int vp);
+ bool ppe_vp_rx_fallback(struct ppe_device *ppe_dev, int vp,
+ 			struct sk_buff *skb);
++void ppe_vp_rx_exception_set(struct ppe_device *ppe_dev, int vp,
++			     bool (*rx_exception)(struct net_device *dev,
++						  struct sk_buff *skb));
+ void ppe_vp_miss_disable(struct ppe_device *ppe_dev, int vp);
+ int ppe_vp_flow_add(struct ppe_device *ppe_dev, int vp,
+ 		    struct ppe_vp_flow *flow);
+--- a/include/linux/soc/qcom/ppe-ds.h
++++ b/include/linux/soc/qcom/ppe-ds.h
+@@ -8,6 +8,7 @@
+ 
+ struct qcom_ppe_ds;
+ struct net_device;
++struct sk_buff;
+ 
+ /* Buffer addresses must be mapped bidirectionally in the shared DMA domain.
+  * The WLAN owns buffers and cookies until both DMA engines have stopped.
+@@ -32,6 +33,8 @@
+ 			       unsigned int count, unsigned int size);
+ 	void (*release)(void *priv, const u64 *cookies, unsigned int count);
+ 	void (*fault)(void *priv);
++	/* Softirq. Take an unmatched frame of a VP, or return false. */
++	bool (*rx_exception)(struct net_device *dev, struct sk_buff *skb);
+ };
+ 
+ struct qcom_ppe_ds_config {

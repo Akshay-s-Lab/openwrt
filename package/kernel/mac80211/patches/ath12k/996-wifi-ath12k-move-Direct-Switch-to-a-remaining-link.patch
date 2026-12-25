@@ -1,0 +1,121 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 22:00:00 +0530
+Subject: [PATCH] wifi: ath12k: move Direct Switch to a remaining link
+
+The removal of the link that holds the virtual port of an MLO interface
+forgot the stations of the other links too. They stayed on the CPU, and a
+later station could switch the port although they did not use it. Keep them,
+and give them a port of a remaining link.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -983,22 +983,66 @@
+ 	       vp->vdev == arvif->vdev_id;
+ }
+ 
+-static bool ath12k_ds_peer_ends(struct ath12k_ds *ds,
+-				const struct ath12k_ds_peer *peer,
++static bool ath12k_ds_peer_ends(const struct ath12k_ds_peer *peer,
+ 				const struct ath12k_link_vif *arvif)
+ {
++	return peer->vif == arvif->ahvif && peer->ar == arvif->ar &&
++	       peer->vdev == arvif->vdev_id;
++}
++
++static bool ath12k_ds_peer_loses_vp(struct ath12k_ds *ds,
++				    const struct ath12k_ds_peer *peer,
++				    const struct ath12k_link_vif *arvif)
++{
+ 	int i;
+ 
+ 	if (peer->vif != arvif->ahvif)
+ 		return false;
+-	if (peer->ar == arvif->ar && peer->vdev == arvif->vdev_id)
+-		return true;
+ 	for (i = 0; i < ATH12K_DS_VP_COUNT; i++)
+ 		if (ath12k_ds_vp_owned(&ds->vps[i], arvif))
+ 			return true;
+ 	return false;
+ }
+ 
++static struct ath12k_link_vif *
++ath12k_ds_remaining_arvif(struct ath12k_ds *ds, const struct ath12k_link_vif *removed)
++{
++	struct ath12k_vif *ahvif = removed->ahvif;
++	struct ath12k_link_vif *arvif;
++	int i;
++
++	for (i = 0; i < IEEE80211_MLD_MAX_NUM_LINKS; i++) {
++		arvif = wiphy_dereference(removed->ar->ah->hw->wiphy, ahvif->link[i]);
++		if (arvif && arvif != removed && arvif->is_started && arvif->ar &&
++		    ath12k_ab_to_dp(arvif->ar->ab)->ds == ds)
++			return arvif;
++	}
++
++	return NULL;
++}
++
++static void ath12k_ds_rebind_peers(struct ath12k_ds *ds,
++				   const struct ath12k_link_vif *removed)
++{
++	struct ath12k_link_vif *arvif = ath12k_ds_remaining_arvif(ds, removed);
++	struct ath12k_ds_peer *peer;
++	int port;
++
++	if (!arvif)
++		return;
++	list_for_each_entry(peer, &ds->peers, list) {
++		if (peer->vif != removed->ahvif || peer->enabled ||
++		    !peer->authorized || peer->fallback)
++			continue;
++		port = ath12k_ds_bind_vif(ds, arvif);
++		if (port < 0)
++			return;
++		if (ath12k_wmi_config_peer_ds(peer->ar, peer->addr, peer->vdev, port, true))
++			return;
++		WRITE_ONCE(peer->enabled, true);
++	}
++}
++
+ void ath12k_wifi7_ds_vif_remove(struct ath12k_link_vif *arvif,
+ 			       bool before, bool deleted)
+ {
+@@ -1022,7 +1066,7 @@
+ 			 * netdevice or mac80211 vif behind an inert quarantine.
+ 			 */
+ 			list_for_each_entry_safe(peer, tmp, &ds->peers, list) {
+-				if (!ath12k_ds_peer_ends(ds, peer, arvif))
++				if (!ath12k_ds_peer_ends(peer, arvif))
+ 					continue;
+ 				list_del(&peer->list);
+ 				dev_put(peer->dev);
+@@ -1046,10 +1090,13 @@
+ 			if (ath12k_ds_route_vif(ds, arvif->ahvif, false))
+ 				fault = true;
+ 			list_for_each_entry_safe(peer, tmp, &ds->peers, list) {
+-				if (!ath12k_ds_peer_ends(ds, peer, arvif))
++				if (!ath12k_ds_peer_ends(peer, arvif) &&
++				    !ath12k_ds_peer_loses_vp(ds, peer, arvif))
+ 					continue;
+ 				if (ath12k_ds_peer_disable(peer))
+ 					fault = true;
++				if (!ath12k_ds_peer_ends(peer, arvif))
++					continue;
+ 				list_del(&peer->list);
+ 				dev_put(peer->dev);
+ 				kfree(peer);
+@@ -1089,9 +1136,11 @@
+ 				memset(vp, 0, sizeof(*vp));
+ 			}
+ 		}
+-		if (!before && !fault && !ds->stopped && !ds->faulted)
++		if (!before && !fault && !ds->stopped && !ds->faulted) {
++			ath12k_ds_rebind_peers(ds, arvif);
+ 			ath12k_ds_route_vif(ds, arvif->ahvif,
+ 					    ath12k_ds_vif_can_direct(ds, arvif->ahvif));
++		}
+ 		mutex_unlock(&ds->control_lock);
+ 		if (fault)
+ 			ath12k_ds_fault(ds);

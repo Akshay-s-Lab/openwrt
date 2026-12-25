@@ -1,0 +1,33 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 22:00:00 +0530
+Subject: [PATCH] net: ppe: send unmatched Direct Switch frames to the CPU
+
+Bridging is bypassed for the service code of the frames from the Wi-Fi rings,
+so nothing named a destination for a frame without a matching flow. Name the
+CPU port, as ppe_drv_sc_config() of the vendor driver does.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
+@@ -32,6 +32,7 @@
+ #define PPE_DS_QUEUES		8
+ #define PPE_DS_QUEUE_BASE	32
+ #define PPE_DS_QUEUE_PROFILE	9
++#define PPE_DS_CPU_PORT		0
+ #define PPE_DS_FC_THRESH		(32 | (64 << 12))
+ #define PPE_DS_RXFILL_LOW_IRQ	BIT(0)
+ #define PPE_DS_RXFILL_LOW_SHIFT	3
+@@ -1055,7 +1056,11 @@
+ int ppe_ds_setup(struct ppe_device *ppe_dev)
+ {
+ 	static const char * const irq_names[] = { "rxdesc", "rxfill", "txcmpl" };
+-	struct ppe_sc_cfg sc = { .next_service_code = 12 };
++	struct ppe_sc_cfg sc = {
++		.dest_port_valid = true,
++		.dest_port = PPE_DS_CPU_PORT,
++		.next_service_code = 12,
++	};
+ 	struct ppe_ds_provider *provider;
+ 	struct device_node *np;
+ 	unsigned long flags;
