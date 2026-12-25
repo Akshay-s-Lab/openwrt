@@ -1,0 +1,93 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 22:00:00 +0530
+Subject: [PATCH] net: ppe: do not touch the bridge from the flow statistics
+
+The statistics of a flow looked up the bridge of its switch port under RCU.
+DSA frees that bridge without waiting for RCU readers, so a port that left its
+bridge at that moment made the lookup read freed memory. Flows are removed at
+each change that the lookup could see, and new ones are added under RTNL. Only
+check the link state.
+
+The removal itself held the RCU read lock of the table walk while it waited
+for a mutex. Leave the walk for each flow, and repeat it until none is left.
+
+An error of the switch driver ended the notifier chain before this driver saw
+the change, although the bridge goes on. Be called before DSA.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
+@@ -3108,16 +3108,16 @@
+  * release transaction, so teardown cannot drift from it as new resources
+  * are added.
+  */
+-static void ppe_ft_flow_drain(struct ppe_flowtable *ft)
++static bool ppe_ft_flow_drain_pass(struct ppe_flowtable *ft)
+ {
+ 	struct rhashtable_iter iter;
+ 	struct ppe_ft_flow *flow;
++	bool found = false;
+ 
+ 	rhashtable_walk_enter(&ft->flows, &iter);
+ 	rhashtable_walk_start(&iter);
+ 	while ((flow = rhashtable_walk_next(&iter))) {
+ 		struct flow_cls_offload f = {};
+-		int ret;
+ 
+ 		if (IS_ERR(flow)) {
+ 			if (PTR_ERR(flow) == -EAGAIN)
+@@ -3125,17 +3125,26 @@
+ 			break;
+ 		}
+ 
++		found = true;
+ 		f.cookie = flow->cookie;
+-		ret = ppe_ft_flow_destroy(ft, &f);
+-		if (ret && ret != -ENOENT)
+-			dev_err(ft->ppe_dev->dev,
+-				"failed to drain flow cookie %lx: %d\n",
+-				f.cookie, ret);
++		/* The walk holds the RCU read lock, and the destroy sleeps. */
++		rhashtable_walk_stop(&iter);
++		ppe_ft_flow_destroy(ft, &f);
++		rhashtable_walk_start(&iter);
+ 	}
+ 	rhashtable_walk_stop(&iter);
+ 	rhashtable_walk_exit(&iter);
++
++	return found;
+ }
+ 
++static void ppe_ft_flow_drain(struct ppe_flowtable *ft)
++{
++	/* A walk can miss a flow when another one is removed. */
++	while (ppe_ft_flow_drain_pass(ft))
++		;
++}
++
+ /* RTNL serializes this check with bridge membership and VLAN changes. */
+ static bool ppe_ft_dsa_owns_dev(struct ppe_flowtable *ft,
+ 				struct net_device *dev)
+@@ -3244,11 +3253,7 @@
+ 		return -ENOENT;
+ 	}
+ 
+-	if (flow->egress_dev &&
+-	    (!netif_carrier_ok(flow->egress_dev) ||
+-	     ppe_ft_dsa_port(flow->egress_dev,
+-			     flow->egress_vlan_aware ? flow->egress_vid : -1,
+-			     NULL) != flow->egress_vid)) {
++	if (flow->egress_dev && !netif_carrier_ok(flow->egress_dev)) {
+ 		rcu_read_unlock();
+ 		return 0;
+ 	}
+@@ -4118,6 +4123,8 @@
+ 	if (ret)
+ 		goto err_hash;
+ 	ft->dsa_switchdev_nb.notifier_call = ppe_ft_dsa_switchdev_event;
++	/* An error of DSA ends the chain. */
++	ft->dsa_switchdev_nb.priority = 1;
+ 	ret = register_switchdev_blocking_notifier(&ft->dsa_switchdev_nb);
+ 	if (ret)
+ 		goto err_netdev;
