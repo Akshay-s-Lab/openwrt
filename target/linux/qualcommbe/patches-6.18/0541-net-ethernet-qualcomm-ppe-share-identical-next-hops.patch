@@ -219,9 +219,9 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	}
  
 -	set_bit(nexthop, ft->nexthop_used);
+ 	list_add_tail(&flow->block_node, &block->flows);
  	mutex_unlock(&ft->lock);
  	if (tdev)
- 		dev_put(tdev);
 @@ -2626,19 +2715,19 @@ put_idev:
  
  err_hw_flow:
