@@ -1,0 +1,64 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 20:00:00 +0530
+Subject: [PATCH] wifi: ath12k: enlarge the Direct Switch rings
+
+The rings had 1024 entries and shared 2048 buffers, which is less than two
+stations can keep in flight with 1024 frame block acks. The driver of the
+Qualcomm Networking SDK uses 2048 to 8192 entries towards the radio, up to
+16384 from it and at least 8192 completions, and names their size as a
+limit of the downlink speed.
+
+Use 8192 buffers, which take about 20 MB. Half of them fit the ring towards
+the radio, so as many can be in flight. The completion ring has room for all
+of them, and the ring from the radio for all RX descriptors of a device.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -35,8 +35,10 @@
+ module_param_named(ppe_ds_mlo, ath12k_ppe_ds_mlo, bool, 0444);
+ MODULE_PARM_DESC(ppe_ds_mlo, "Also use PPE Direct Switch for MLO stations");
+ 
+-#define ATH12K_DS_RING_ENTRIES 1024
+-#define ATH12K_DS_BUFFER_COUNT 2048
++#define ATH12K_DS_TCL_RING_ENTRIES 4096
++#define ATH12K_DS_REO_RING_ENTRIES 16384
++#define ATH12K_DS_BUFFER_COUNT 8192
++#define ATH12K_DS_COMPLETE_RING_ENTRIES 16384
+ #define ATH12K_DS_BUFFER_SIZE 2048
+ #define ATH12K_DS_VP_COUNT 8
+ #define ATH12K_DS_VP_TABLE 0x00a44194
+@@ -1312,17 +1314,18 @@
+ 	if (ret)
+ 		goto fail;
+ 	ret = ath12k_dp_srng_setup(dp->ab, &ds->tcl, HAL_PPE2TCL, 0, 0,
+-				   ATH12K_DS_RING_ENTRIES);
++				   ATH12K_DS_TCL_RING_ENTRIES);
+ 	if (ret)
+ 		goto fail;
+ 	ds->tcl_ready = true;
+ 	ret = ath12k_dp_srng_setup(dp->ab, &ds->reo, HAL_REO2PPE, 0, 0,
+-				   ATH12K_DS_RING_ENTRIES);
++				   ATH12K_DS_REO_RING_ENTRIES);
+ 	if (ret)
+ 		goto fail;
+ 	ds->reo_ready = true;
+ 	ret = ath12k_dp_srng_setup(dp->ab, &ds->complete, HAL_WBM2SW_RELEASE,
+-				   HAL_WBM2SW_DS_RING_NUM, 0, ATH12K_DS_RING_ENTRIES);
++				   HAL_WBM2SW_DS_RING_NUM, 0,
++				   ATH12K_DS_COMPLETE_RING_ENTRIES);
+ 	if (ret)
+ 		goto fail;
+ 	ds->complete_ready = true;
+@@ -1331,8 +1334,8 @@
+ 	config.priv = ds;
+ 	config.ppe2tcl = ath12k_ds_srng(ds, &ds->tcl)->ring_base_paddr;
+ 	config.reo2ppe = ath12k_ds_srng(ds, &ds->reo)->ring_base_paddr;
+-	config.ppe2tcl_count = ATH12K_DS_RING_ENTRIES;
+-	config.reo2ppe_count = ATH12K_DS_RING_ENTRIES;
++	config.ppe2tcl_count = ATH12K_DS_TCL_RING_ENTRIES;
++	config.reo2ppe_count = ATH12K_DS_REO_RING_ENTRIES;
+ 	config.buffer_size = ATH12K_DS_BUFFER_SIZE;
+ 	ds->handle = qcom_ppe_ds_register(&config);
+ 	if (IS_ERR(ds->handle)) {

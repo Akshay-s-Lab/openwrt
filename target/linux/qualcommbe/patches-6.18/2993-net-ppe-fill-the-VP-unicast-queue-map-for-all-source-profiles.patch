@@ -1,0 +1,94 @@
+From: Qianzf <qianzf@local>
+Date: Wed, 2 Dec 2026 19:40:00 +0800
+Subject: [PATCH] net: ppe: fill the VP unicast queue map for all source profiles
+
+The PPE unicast queue map is indexed by (source profile, destination
+port). This driver only wrote profile 0. The entries for the other three
+profiles stay zero, so a frame whose ingress profile is not 0 is delivered
+to the CPU port queue instead of the virtual port's Direct Switch queue.
+
+Program the whole row, as the vendor driver does.
+
+Link: https://github.com/Qianzf/LEDE-JDCloud-BE6500
+Signed-off-by: Qianzf <qianzf@local>
+[Adapted to this tree]
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_vp.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_vp.c
+@@ -54,6 +54,7 @@
+ 
+ /* The PPE CPU port, whose queue the EDMA rings drain. */
+ #define PPE_VP_CPU_PORT		0
++#define PPE_VP_SRC_PROFILES	4
+ 
+ struct ppe_vp_slot {
+ 	struct net_device __rcu *dev;
+@@ -83,6 +84,26 @@
+ 	.automatic_shrinking = true,
+ };
+ 
++/* The queue map is indexed by source profile and destination port. A port
++ * must have the same queue in every profile, as an ingress port may use any
++ * of them. This follows ppe_drv_iface_ucast_queue_set() of the vendor driver.
++ */
++static int ppe_vp_ucast_queue_set(struct ppe_device *ppe_dev,
++				  struct ppe_queue_ucast_dest dst,
++				  int queue, int profile)
++{
++	int ret;
++
++	for (dst.src_profile = 0; dst.src_profile < PPE_VP_SRC_PROFILES;
++	     dst.src_profile++) {
++		ret = ppe_queue_ucast_base_set(ppe_dev, dst, queue, profile);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
+ /* Program or tear down the L2_VP_PORT_TBL entry and unicast queue map
+  * of a virtual port. The field set mirrors the vendor driver's
+  * ppe_drv_port_alloc() for a wireless virtual port.
+@@ -119,16 +140,16 @@
+ 	reg = PPE_L2_VP_PORT_TBL_ADDR + PPE_L2_VP_PORT_TBL_INC * vp;
+ 
+ 	if (active) {
+-		ret = ppe_queue_ucast_base_set(ppe_dev, queue_dst, res_start,
+-					       EDMA_CPU_PORT_PROFILE_ID);
++		ret = ppe_vp_ucast_queue_set(ppe_dev, queue_dst, res_start,
++					     EDMA_CPU_PORT_PROFILE_ID);
+ 		if (ret)
+ 			return ret;
+ 
+ 		ret = regmap_bulk_write(ppe_dev->regmap, reg, tbl,
+ 					ARRAY_SIZE(tbl));
+ 		if (ret)
+-			ppe_queue_ucast_base_set(ppe_dev, queue_dst, 0,
+-						 EDMA_CPU_PORT_PROFILE_ID);
++			ppe_vp_ucast_queue_set(ppe_dev, queue_dst, 0,
++					       EDMA_CPU_PORT_PROFILE_ID);
+ 		return ret;
+ 	}
+ 
+@@ -136,8 +157,8 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	return ppe_queue_ucast_base_set(ppe_dev, queue_dst, 0,
+-					EDMA_CPU_PORT_PROFILE_ID);
++	return ppe_vp_ucast_queue_set(ppe_dev, queue_dst, 0,
++				      EDMA_CPU_PORT_PROFILE_ID);
+ }
+ 
+ /* Netfilter ingress hook on a virtual port's bound device: offload the
+@@ -488,7 +509,7 @@
+ 			goto unlock;
+ 		profile = EDMA_CPU_PORT_PROFILE_ID;
+ 	}
+-	ret = ppe_queue_ucast_base_set(ppe_dev, dest, queue, profile);
++	ret = ppe_vp_ucast_queue_set(ppe_dev, dest, queue, profile);
+ unlock:
+ 	mutex_unlock(&vp->lock);
+ 	return ret;

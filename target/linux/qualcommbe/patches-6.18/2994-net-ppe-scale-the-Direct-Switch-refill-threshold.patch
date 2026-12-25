@@ -1,0 +1,30 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 20:00:00 +0530
+Subject: [PATCH] net: ppe: scale the Direct Switch refill threshold with the ring
+
+The refill interrupt came when 128 buffers were left in the ring, whatever
+its size. Ask for more at one eighth of the ring, as the vendor driver does.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_ds.c
+@@ -34,7 +34,7 @@
+ #define PPE_DS_QUEUE_PROFILE	9
+ #define PPE_DS_FC_THRESH		(32 | (64 << 12))
+ #define PPE_DS_RXFILL_LOW_IRQ	BIT(0)
+-#define PPE_DS_RXFILL_LOW		128
++#define PPE_DS_RXFILL_LOW_SHIFT	3
+ 
+ static unsigned int ds_rx_retry_us = 250;
+ 
+@@ -565,7 +565,8 @@
+ 	ds->fill_prod = ppe_ds_read(ds, EDMA_REG_RXFILL_CONS_IDX(r));
+ 	ppe_ds_write(ds, EDMA_REG_RXFILL_PROD_IDX(r), ds->fill_prod);
+ 	ppe_ds_write(ds, EDMA_REG_RXFILL_FC_THRE(r), PPE_DS_FC_THRESH);
+-	ppe_ds_write(ds, EDMA_REG_RXFILL_UGT_THRE(r), PPE_DS_RXFILL_LOW);
++	ppe_ds_write(ds, EDMA_REG_RXFILL_UGT_THRE(r),
++		     ds->cfg.ppe2tcl_count >> PPE_DS_RXFILL_LOW_SHIFT);
+ 	ppe_ds_write(ds, EDMA_REG_TXDESC_BA(r), lower_32_bits(ds->cfg.reo2ppe));
+ 	ppe_ds_write(ds, EDMA_REG_TXDESC_BA2(r), lower_32_bits(ds->tx_secondary_dma));
+ 	ppe_ds_write(ds, EDMA_REG_TXDESC_RING_SIZE(r), ds->cfg.reo2ppe_count);
