@@ -1,0 +1,27 @@
+From a38a54c10692e5a9397b05ee2382c4750b533b45 Mon Sep 17 00:00:00 2001
+From: Johannes Berg <johannes.berg@intel.com>
+Date: Tue, 6 Oct 2026 12:04:16 +0200
+Subject: [PATCH] wifi: ath12k: read wiphy regd under RCU
+
+Part of the RTNL removal here means the notifier will no
+longer hold the RTNL, so rcu_dereference_rtnl() can't be
+used any more. Use an RCU critical section which works
+either way, we don't have access to the cfg80211_mutex
+in the drivers.
+
+Link: https://patch.msgid.link/20261006120655.b59589afb302.Ieeec0e112066ccefeac6b746fdfd268611c2cc65@changeid
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+---
+--- a/drivers/net/wireless/ath/ath12k/reg.c
++++ b/drivers/net/wireless/ath/ath12k/reg.c
+@@ -33,7 +33,9 @@ static bool ath12k_regdom_changes(struct ieee80211_hw *hw, char *alpha2)
+ {
+ 	const struct ieee80211_regdomain *regd;
+ 
+-	regd = rcu_dereference_rtnl(hw->wiphy->regd);
++	guard(rcu)();
++
++	regd = get_wiphy_regdom(hw->wiphy);
+ 	/* This can happen during wiphy registration where the previous
+ 	 * user request is received before we update the regd received
+ 	 * from firmware.
