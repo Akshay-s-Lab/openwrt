@@ -1,0 +1,36 @@
+. /lib/functions.sh
+. /lib/functions/uci-defaults.sh
+. /lib/functions/system.sh
+
+# Factory Wi-Fi name, password and country, as on the label and in the vendor firmware
+gl_wireless_defaults()
+{
+	local model="$1"
+	local art mac key country ssid
+
+	art=$(find_mmc_part "0:ART")
+	[ -n "$art" ] || return
+
+	mac=$(get_mac_binary "$art" 0xa)
+	key=$(dd if="$art" bs=1 skip=64 count=10 2>/dev/null | tr -dc 'A-Za-z0-9')
+	country=$(dd if="$art" bs=1 skip=136 count=2 2>/dev/null | tr -dc 'A-Z')
+	[ -n "$mac" ] && [ "${#key}" = 10 ] && [ "${#country}" = 2 ] || return
+
+	ssid="GL-$model-$(echo "$mac" | tr -d ':' | tail -c 4)"
+	ucidef_set_country "$country"
+	ucidef_set_wireless 2g "$ssid" "psk2+ccmp" "$key"
+	ucidef_set_wireless 5g "$ssid-5G" "sae-mixed" "$key"
+	ucidef_set_wireless 6g "$ssid-6G" "sae" "$key"
+}
+
+board_config_update
+
+case "$(board_name)" in
+gl.inet,gl-be9300)
+	gl_wireless_defaults "BE9300"
+	;;
+esac
+
+board_config_flush
+
+exit 0
