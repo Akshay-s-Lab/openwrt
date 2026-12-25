@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=ath12k-firmware
 PKG_SOURCE_DATE:=2026-07-04
 
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 
 
@@ -26,7 +26,8 @@ endef
 
 define Package/ath12k-firmware-ipq5332
 $(Package/ath12k-firmware-default)
-  TITLE:=IPQ5332 ath12k firmware
+  TITLE:=IPQ5332 and QCN9274 ath12k firmware from one WLAN.WBE build
+  CONFLICTS:=ath12k-firmware-qcn9274
 endef
 
 define Build/Compile
@@ -34,7 +35,7 @@ define Build/Compile
 endef
 
 
-# QCN9274 regdb from DD-WRT's WLAN.WBE.1.6-01270 firmware set.
+# QCN9274 firmware and regdb from DD-WRT's WLAN.WBE.1.6-01270 firmware set.
 define Package/ath12k-firmware-ipq5332/install
 	$(INSTALL_DIR) $(1)/lib/firmware/ath12k/IPQ5332/hw1.0/
 	$(INSTALL_DATA) \
