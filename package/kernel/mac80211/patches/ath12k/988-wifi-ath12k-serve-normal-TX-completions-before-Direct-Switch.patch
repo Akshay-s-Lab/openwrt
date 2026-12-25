@@ -1,0 +1,35 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 21:00:00 +0530
+Subject: [PATCH] wifi: ath12k: serve normal TX completions before Direct Switch
+
+Both share an interrupt group. A poll that spent its budget on Direct Switch
+returned before the normal completions, so these could wait as long as the
+load lasted.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp.c
+@@ -29,17 +29,17 @@
+ 	enum dp_monitor_mode monitor_mode;
+ 	u8 ring_mask;
+ 
++	if (dp->hw_params->ring_mask->tx[grp_id]) {
++		i = fls(dp->hw_params->ring_mask->tx[grp_id]) - 1;
++		ath12k_wifi7_dp_tx_completion_handler(dp, i);
++	}
++
+ 	if (!grp_id) {
+ 		work_done = ath12k_wifi7_ds_service(dp, budget);
+ 		budget -= work_done;
+ 		tot_work_done += work_done;
+ 		if (budget <= 0)
+ 			goto done;
+-	}
+-
+-	if (dp->hw_params->ring_mask->tx[grp_id]) {
+-		i = fls(dp->hw_params->ring_mask->tx[grp_id]) - 1;
+-		ath12k_wifi7_dp_tx_completion_handler(dp, i);
+ 	}
+ 
+ 	if (dp->hw_params->ring_mask->rx_err[grp_id]) {

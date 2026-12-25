@@ -1,0 +1,73 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 21:00:00 +0530
+Subject: [PATCH] wifi: ath12k: keep Direct Switch running without a free virtual port
+
+When no virtual port or TX bank was free for a new interface, the whole
+transport stopped and all other interfaces lost it until the next restart.
+Leave only the stations of the new interface on the CPU.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -904,12 +904,11 @@
+ 		    peer->vdev == arvif->vdev_id &&
+ 		    ether_addr_equal(peer->addr, arsta->addr)) {
+ 			peer->authorized |= authorized;
+-			if (authorized && !peer->enabled && !fallback) {
++			if (authorized && !peer->enabled && !peer->fallback &&
++			    !fallback) {
+ 				port = ath12k_ds_bind_vif(ds, primary);
+-				if (port < 0) {
+-					ret = port;
+-					goto peer_fault;
+-				}
++				if (port < 0)
++					goto peer_fallback;
+ 				ret = ath12k_wmi_config_peer_ds(ar, arsta->addr,
+ 								arvif->vdev_id, port, true);
+ 				if (ret)
+@@ -923,12 +922,14 @@
+ 	wdev = ieee80211_vif_to_wdev(arvif->ahvif->vif);
+ 	if (!wdev || !wdev->netdev) {
+ 		ret = -ENODEV;
+-		goto fault;
++		ath12k_ds_fault(ds);
++		goto unlock;
+ 	}
+ 	peer = kzalloc(sizeof(*peer), GFP_KERNEL);
+ 	if (!peer) {
+ 		ret = -ENOMEM;
+-		goto fault;
++		ath12k_ds_fault(ds);
++		goto unlock;
+ 	}
+ 	peer->ar = ar;
+ 	peer->vdev = arvif->vdev_id;
+@@ -948,10 +949,8 @@
+ 		goto unlock;
+ 	}
+ 	port = ath12k_ds_bind_vif(ds, primary);
+-	if (port < 0) {
+-		ret = port;
+-		goto peer_fault;
+-	}
++	if (port < 0)
++		goto peer_fallback;
+ 	direct = authorized || ar->ab->hw_rev != ATH12K_HW_QCN9274_HW10;
+ 	ret = ath12k_wmi_config_peer_ds(ar, arsta->addr, arvif->vdev_id, port, direct);
+ 	if (ret)
+@@ -962,11 +961,11 @@
+ 	if (!ret)
+ 		goto unlock;
+ peer_fault:
++	ath12k_ds_fault(ds);
++peer_fallback:
+ 	ath12k_ds_peer_cpu(ds, peer);
+ 	peer->fallback = ATH12K_DS_FALLBACK_CONTROL;
+ 	ds->fallback_events[ATH12K_DS_FALLBACK_CONTROL]++;
+-fault:
+-	ath12k_ds_fault(ds);
+ unlock:
+ 	mutex_unlock(&ds->control_lock);
+ 	return ret;

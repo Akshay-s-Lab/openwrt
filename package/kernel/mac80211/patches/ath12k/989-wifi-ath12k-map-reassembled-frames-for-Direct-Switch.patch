@@ -1,0 +1,47 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 21:00:00 +0530
+Subject: [PATCH] wifi: ath12k: map reassembled frames for Direct Switch
+
+A reassembled frame goes back to the hardware in an RX buffer. With Direct
+Switch these buffers are mapped in both directions, and one that is not
+stops the transport when the PPE returns it. Map this one in the same way.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -912,6 +912,7 @@
+ 	int ret;
+ 	struct ath12k_rx_desc_info *desc_info;
+ 	enum hal_rx_buf_return_buf_manager idle_link_rbm = dp->idle_link_rbm;
++	enum dma_data_direction dir = dp->ds_rx_bidir ? DMA_BIDIRECTIONAL : DMA_TO_DEVICE;
+ 	u8 dst_ind;
+ 
+ 	hal_rx_desc_sz = hal->hal_desc_sz;
+@@ -944,8 +945,7 @@
+ 	ath12k_dp_rxdesc_set_msdu_len(hal, rx_desc, defrag_skb->len - hal_rx_desc_sz);
+ 
+ 	buf_paddr = dma_map_single(dp->dev, defrag_skb->data,
+-				   defrag_skb->len + skb_tailroom(defrag_skb),
+-				   DMA_TO_DEVICE);
++				   defrag_skb->len + skb_tailroom(defrag_skb), dir);
+ 	if (dma_mapping_error(dp->dev, buf_paddr))
+ 		return -ENOMEM;
+ 
+@@ -967,6 +967,7 @@
+ 	spin_unlock_bh(&dp->rx_desc_lock);
+ 
+ 	ATH12K_SKB_RXCB(defrag_skb)->paddr = buf_paddr;
++	ATH12K_SKB_RXCB(defrag_skb)->dma_bidir = dp->ds_rx_bidir;
+ 
+ 	ath12k_wifi7_hal_rx_buf_addr_info_set(&msdu0->buf_addr_info, buf_paddr,
+ 					      desc_info->cookie,
+@@ -1035,7 +1036,7 @@
+ 	spin_unlock_bh(&dp->rx_desc_lock);
+ err_unmap_dma:
+ 	dma_unmap_single(dp->dev, buf_paddr, defrag_skb->len + skb_tailroom(defrag_skb),
+-			 DMA_TO_DEVICE);
++			 dir);
+ 	return ret;
+ }
+ 

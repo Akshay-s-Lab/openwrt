@@ -1,0 +1,71 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 21:00:00 +0530
+Subject: [PATCH] wifi: ath12k: drop unknown Direct Switch exceptions
+
+The firmware can return a frame that has to be sent again. When its station
+was gone or not known by that address, as with the MLD address of an MLO
+station, the whole transport stopped. Frames that the firmware only wanted
+to have inspected were sent once more.
+
+Send only the frames for reinjection, and drop and count all others, like
+the driver of the Qualcomm Networking SDK.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -505,7 +505,7 @@
+ 	const u8 *data = buffer->desc->skb->data;
+ 
+ 	if (len < ETH_HLEN || len > ATH12K_DS_BUFFER_SIZE || tid > 15)
+-		goto fault;
++		return;
+ 	dma_sync_single_for_cpu(ds->dp->dev, buffer->paddr,
+ 				ATH12K_DS_BUFFER_SIZE, DMA_BIDIRECTIONAL);
+ 	spin_lock_irqsave(&ds->peer_lock, flags);
+@@ -523,7 +523,7 @@
+ 		dev_hold(dev);
+ 	spin_unlock_irqrestore(&ds->peer_lock, flags);
+ 	if (!dev || ambiguous)
+-		goto sync_fault;
++		goto sync;
+ 	skb = dev_alloc_skb(len);
+ 	if (skb) {
+ 		skb_put_data(skb, data, len);
+@@ -535,15 +535,9 @@
+ 	} else {
+ 		dev_put(dev);
+ 	}
++sync:
+ 	dma_sync_single_for_device(ds->dp->dev, buffer->paddr,
+ 				   ATH12K_DS_BUFFER_SIZE, DMA_BIDIRECTIONAL);
+-	return;
+-
+-sync_fault:
+-	dma_sync_single_for_device(ds->dp->dev, buffer->paddr,
+-				   ATH12K_DS_BUFFER_SIZE, DMA_BIDIRECTIONAL);
+-fault:
+-	WRITE_ONCE(ds->faulted, true);
+ }
+ 
+ int ath12k_wifi7_ds_service(struct ath12k_dp *dp, int budget)
+@@ -611,16 +605,10 @@
+ 				WRITE_ONCE(ds->faulted, true);
+ 				continue;
+ 			}
+-			if (fw_status == HAL_WBM_REL_HTT_TX_COMP_STATUS_REINJ ||
+-			    fw_status == HAL_WBM_REL_HTT_TX_COMP_STATUS_INSPECT)
++			if (fw_status == HAL_WBM_REL_HTT_TX_COMP_STATUS_REINJ)
+ 				ath12k_ds_reinject(ds, buffer, htt, &reinject);
+-			else if (fw_status >= HAL_WBM_REL_HTT_TX_COMP_STATUS_MAX ||
+-				 fw_status == HAL_WBM_REL_HTT_TX_COMP_STATUS_MEC_NOTIFY)
+-				WRITE_ONCE(ds->faulted, true);
+-			/* FW owns an ambiguous completion; keep its storage mapped. */
+-			if (READ_ONCE(ds->faulted)) {
+-				continue;
+-			}
++			else if (fw_status != HAL_WBM_REL_HTT_TX_COMP_STATUS_OK)
++				dropped++;
+ 		}
+ 		if (FIELD_GET(HAL_WBM_COMPL_TX_INFO0_REL_SRC_MODULE, info) ==
+ 		    HAL_WBM_REL_SRC_MODULE_TQM) {
