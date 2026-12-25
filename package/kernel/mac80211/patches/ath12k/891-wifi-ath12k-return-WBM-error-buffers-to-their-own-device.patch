@@ -1,0 +1,23 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 13:13:55 +0530
+Subject: [PATCH] wifi: ath12k: return WBM error buffers to their own device
+
+ath12k_wifi7_dp_rx_process_wbm_err() collects the descriptors of each
+device in the group, but returned all of them through the device that
+reaped the ring. A partner's descriptors then ended up on the wrong free
+list and in the wrong refill ring. Use the partner, as the REO error and
+data paths already do.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -2105,7 +2105,7 @@ int ath12k_wifi7_dp_rx_process_wbm_err(struct ath12k_dp *dp,
+ 		partner_dp = ath12k_dp_hw_grp_to_dp(dp_hw_grp, device_id);
+ 		rx_ring = &partner_dp->rx_refill_buf_ring;
+ 
+-		ath12k_dp_rx_bufs_replenish(dp, rx_ring,
++		ath12k_dp_rx_bufs_replenish(partner_dp, rx_ring,
+ 					    &rx_desc_used_list[device_id],
+ 					    num_buffs_reaped[device_id]);
+ 	}

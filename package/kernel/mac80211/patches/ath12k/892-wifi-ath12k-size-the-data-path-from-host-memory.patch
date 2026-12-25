@@ -1,0 +1,132 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 13:13:55 +0530
+Subject: [PATCH] wifi: ath12k: size the data path from host memory
+
+The data path sizes came from the firmware memory mode of each device.
+Since the device tree can select that mode per device, the devices of a
+group could differ, as on GL-BE9300 with 12288 RX descriptors for
+IPQ5332 and 6144 for QCN9274.
+
+Each device also writes its partners' descriptor pages into its own
+cookie conversion table, and works out their place from its own sizes.
+With different sizes it read past the end of the partner's page array,
+overwrote part of its own table and left the partner's pages unmapped,
+so the hardware returned wrong descriptor addresses.
+
+The firmware memory mode does not limit the host, so take these sizes
+from the host memory, which gives every device the same ones.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/core.c
++++ b/drivers/net/wireless/ath/ath12k/core.c
+@@ -2155,11 +2155,23 @@ reset:
+ 	mutex_unlock(&ag->mutex);
+ }
+ 
++static enum ath12k_qmi_mem_mode ath12k_core_get_host_memory_mode(void)
++{
++	unsigned long total_ram;
++	struct sysinfo si;
++
++	si_meminfo(&si);
++	total_ram = si.totalram * si.mem_unit;
++
++	if (total_ram < SZ_512M)
++		return ATH12K_QMI_MEMORY_MODE_LOW_512_M;
++
++	return ATH12K_QMI_MEMORY_MODE_DEFAULT;
++}
++
+ enum ath12k_qmi_mem_mode ath12k_core_get_memory_mode(struct ath12k_base *ab)
+ {
+ 	u32 mode;
+-	unsigned long total_ram;
+-	struct sysinfo si;
+ 
+ 	if (!of_property_read_u32(ab->dev->of_node,
+ 				  "qcom,ath12k-fw-memory-mode", &mode)) {
+@@ -2173,13 +2185,7 @@ enum ath12k_qmi_mem_mode ath12k_core_get_memory_mode(struct ath12k_base *ab)
+ 			    mode);
+ 	}
+ 
+-	si_meminfo(&si);
+-	total_ram = si.totalram * si.mem_unit;
+-
+-	if (total_ram < SZ_512M)
+-		return ATH12K_QMI_MEMORY_MODE_LOW_512_M;
+-
+-	return ATH12K_QMI_MEMORY_MODE_DEFAULT;
++	return ath12k_core_get_host_memory_mode();
+ }
+ EXPORT_SYMBOL(ath12k_core_get_memory_mode);
+ 
+@@ -2189,6 +2195,13 @@ int ath12k_core_pre_init(struct ath12k_base *ab)
+ 
+ 	param = &ath12k_mem_profile_based_param[ab->target_mem_mode];
+ 	ab->profile_param = param;
++
++	/* The devices of a group map each other's descriptors into their
++	 * cookie conversion tables, so these sizes must not depend on the
++	 * firmware memory mode of a single device.
++	 */
++	param = &ath12k_mem_profile_based_param[ath12k_core_get_host_memory_mode()];
++	ab->dp_params = &param->dp_params;
+ 	ath12k_fw_map(ab);
+ 
+ 	return 0;
+--- a/drivers/net/wireless/ath/ath12k/core.h
++++ b/drivers/net/wireless/ath/ath12k/core.h
+@@ -1219,6 +1219,7 @@ struct ath12k_base {
+ 	struct ath12k_reg_freq reg_freq_5ghz;
+ 	struct ath12k_reg_freq reg_freq_6ghz;
+ 	const struct ath12k_mem_profile_based_param *profile_param;
++	const struct ath12k_dp_profile_params *dp_params;
+ 	enum ath12k_qmi_mem_mode target_mem_mode;
+ 
+ 	/* FIXME: Define this field in a ag equivalent object available
+--- a/drivers/net/wireless/ath/ath12k/dp.h
++++ b/drivers/net/wireless/ath/ath12k/dp.h
+@@ -194,7 +194,7 @@ struct ath12k_pdev_dp {
+ #define DP_WBM_RELEASE_RING_SIZE	64
+ #define DP_TCL_DATA_RING_SIZE		512
+ #define DP_TX_COMP_RING_SIZE(ab) \
+-	((ab)->profile_param->dp_params.tx_comp_ring_size)
++	((ab)->dp_params->tx_comp_ring_size)
+ #define DP_TX_IDR_SIZE(ab)		DP_TX_COMP_RING_SIZE(ab)
+ #define DP_TCL_CMD_RING_SIZE		32
+ #define DP_TCL_STATUS_RING_SIZE		32
+@@ -202,7 +202,7 @@ struct ath12k_pdev_dp {
+ #define DP_REO_DST_RING_SIZE		2048
+ #define DP_REO_REINJECT_RING_SIZE	32
+ #define DP_RX_RELEASE_RING_SIZE(ab) \
+-	((ab)->profile_param->dp_params.rx_release_ring_size)
++	((ab)->dp_params->rx_release_ring_size)
+ #define DP_REO_EXCEPTION_RING_SIZE	128
+ #define DP_REO_CMD_RING_SIZE		256
+ #define DP_REO_STATUS_RING_SIZE		2048
+@@ -212,9 +212,9 @@ struct ath12k_pdev_dp {
+ #define DP_RXDMA_ERR_DST_RING_SIZE	1024
+ #define DP_RXDMA_MON_STATUS_RING_SIZE	1024
+ #define DP_RXDMA_MONITOR_BUF_RING_SIZE(ab) \
+-	((ab)->profile_param->dp_params.rxdma_monitor_buf_ring_size)
++	((ab)->dp_params->rxdma_monitor_buf_ring_size)
+ #define DP_RXDMA_MONITOR_DST_RING_SIZE(ab) \
+-	((ab)->profile_param->dp_params.rxdma_monitor_dst_ring_size)
++	((ab)->dp_params->rxdma_monitor_dst_ring_size)
+ #define DP_RXDMA_MONITOR_DESC_RING_SIZE	4096
+ #define DP_TX_MONITOR_BUF_RING_SIZE	4096
+ #define DP_TX_MONITOR_DEST_RING_SIZE	2048
+@@ -249,10 +249,10 @@ struct ath12k_pdev_dp {
+ #define ATH12K_SHADOW_CTRL_TIMER_INTERVAL 10
+ 
+ #define ATH12K_NUM_POOL_TX_DESC(ab) \
+-	((ab)->profile_param->dp_params.num_pool_tx_desc)
++	((ab)->dp_params->num_pool_tx_desc)
+ /* TODO: revisit this count during testing */
+ #define ATH12K_RX_DESC_COUNT(ab) \
+-	((ab)->profile_param->dp_params.rx_desc_count)
++	((ab)->dp_params->rx_desc_count)
+ 
+ #define ATH12K_PAGE_SIZE	PAGE_SIZE
+ 

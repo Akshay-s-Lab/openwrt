@@ -1,0 +1,82 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Date: Fri, 25 Dec 2026 13:13:55 +0530
+Subject: [PATCH] wifi: ath12k: use larger RX rings with enough host memory
+
+Use 8192 entries for the RX buffer and REO destination rings in the
+default profile, so that bursts neither run out of buffers nor back up
+into the hardware. The 512M profile keeps its sizes.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/core.c
++++ b/drivers/net/wireless/ath/ath12k/core.c
+@@ -54,6 +54,8 @@ ath12k_mem_profile_based_param ath12k_mem_profile_based_param[] = {
+ 			.num_pool_tx_desc = 32768,
+ 			.rx_desc_count = 12288,
+ 			.rx_release_ring_size = 16384,
++			.rxdma_buf_ring_size = 8192,
++			.reo_dst_ring_size = 8192,
+ 		},
+ 	},
+ [ATH12K_QMI_MEMORY_MODE_LOW_512_M] = {
+@@ -68,6 +70,8 @@ ath12k_mem_profile_based_param ath12k_mem_profile_based_param[] = {
+ 			.num_pool_tx_desc = 16384,
+ 			.rx_desc_count = 6144,
+ 			.rx_release_ring_size = 8192,
++			.rxdma_buf_ring_size = 4096,
++			.reo_dst_ring_size = 2048,
+ 		},
+ 	},
+ };
+--- a/drivers/net/wireless/ath/ath12k/core.h
++++ b/drivers/net/wireless/ath/ath12k/core.h
+@@ -977,6 +977,8 @@ struct ath12k_dp_profile_params {
+ 	u32 num_pool_tx_desc;
+ 	u32 rx_desc_count;
+ 	u32 rx_release_ring_size;
++	u32 rxdma_buf_ring_size;
++	u32 reo_dst_ring_size;
+ };
+ 
+ struct ath12k_mem_profile_based_param {
+--- a/drivers/net/wireless/ath/ath12k/dp.h
++++ b/drivers/net/wireless/ath/ath12k/dp.h
+@@ -199,14 +199,16 @@ struct ath12k_pdev_dp {
+ #define DP_TCL_CMD_RING_SIZE		32
+ #define DP_TCL_STATUS_RING_SIZE		32
+ #define DP_REO_DST_RING_MAX		8
+-#define DP_REO_DST_RING_SIZE		2048
++#define DP_REO_DST_RING_SIZE(ab) \
++	((ab)->dp_params->reo_dst_ring_size)
+ #define DP_REO_REINJECT_RING_SIZE	32
+ #define DP_RX_RELEASE_RING_SIZE(ab) \
+ 	((ab)->dp_params->rx_release_ring_size)
+ #define DP_REO_EXCEPTION_RING_SIZE	128
+ #define DP_REO_CMD_RING_SIZE		256
+ #define DP_REO_STATUS_RING_SIZE		2048
+-#define DP_RXDMA_BUF_RING_SIZE		4096
++#define DP_RXDMA_BUF_RING_SIZE(ab) \
++	((ab)->dp_params->rxdma_buf_ring_size)
+ #define DP_RX_MAC_BUF_RING_SIZE		2048
+ #define DP_RXDMA_REFILL_RING_SIZE	2048
+ #define DP_RXDMA_ERR_DST_RING_SIZE	1024
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -311,7 +311,7 @@ int ath12k_dp_rx_pdev_reo_setup(struct ath12k_base *ab)
+ 	for (i = 0; i < DP_REO_DST_RING_MAX; i++) {
+ 		ret = ath12k_dp_srng_setup(ab, &dp->reo_dst_ring[i],
+ 					   HAL_REO_DST, i, 0,
+-					   DP_REO_DST_RING_SIZE);
++					   DP_REO_DST_RING_SIZE(ab));
+ 		if (ret) {
+ 			ath12k_warn(ab, "failed to setup reo_dst_ring\n");
+ 			goto err_reo_cleanup;
+@@ -1942,7 +1942,7 @@ int ath12k_dp_rx_alloc(struct ath12k_base *ab)
+ 	ret = ath12k_dp_srng_setup(ab,
+ 				   &dp->rx_refill_buf_ring.refill_buf_ring,
+ 				   HAL_RXDMA_BUF, 0, 0,
+-				   DP_RXDMA_BUF_RING_SIZE);
++				   DP_RXDMA_BUF_RING_SIZE(ab));
+ 	if (ret) {
+ 		ath12k_warn(ab, "failed to setup rx_refill_buf_ring\n");
+ 		return ret;
