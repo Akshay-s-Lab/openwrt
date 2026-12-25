@@ -155,3 +155,15 @@ Signed-off-by: Christopher Griffin <christophergriffin05@gmail.com>
  
  	/* TODO: Use real NF instead of default one. */
  	signal = peer->rssi_comb;
+--- a/drivers/net/wireless/ath/ath12k/wmi.c
++++ b/drivers/net/wireless/ath/ath12k/wmi.c
+@@ -7743,8 +7743,7 @@ static void ath12k_peer_sta_kickout_event(struct ath12k_base *ab, struct sk_buff
+ 		dp_primary = dp_peer->primary_link;
+ 		dp_authorized = dp_peer->is_authorized;
+ 		dp_assoc_status = dp_peer->assoc_status;
+-		tx_retries = dp_peer->tx_retry_count;
+-		tx_failed = dp_peer->tx_retry_failed;
++		tx_retries = dp_peer->tx_retries;
+ 		tx_duration = dp_peer->tx_duration;
+ 		rssi_comb = dp_peer->rssi_comb;
+ 		signal_avg = ewma_avg_rssi_read(&dp_peer->avg_rssi);
