@@ -24,15 +24,15 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 ---
 --- a/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
 +++ b/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
-@@ -22,6 +22,7 @@
- #include <linux/if_arp.h>
+@@ -23,6 +23,7 @@
+ #include <linux/if_bridge.h>
  #include <linux/if_vlan.h>
  #include <linux/ip.h>
 +#include <linux/jhash.h>
  #include <linux/netdevice.h>
+ #include <linux/ppp_defs.h>
  #include <linux/ppp_channel.h>
- #include <linux/rcupdate.h>
-@@ -148,6 +149,16 @@ struct ppe_ft_vlan {
+@@ -155,6 +156,16 @@
  
  static_assert(offsetof(struct ppe_ft_vlan, ref) == 0);
  
@@ -49,7 +49,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  /**
   * struct ppe_ft_flow - An offloaded flow.
   * @node: Hash table node, keyed by the flow cookie.
-@@ -155,6 +166,7 @@ static_assert(offsetof(struct ppe_ft_vla
+@@ -162,6 +173,7 @@
   * @index: Hardware flow table index.
   * @entry: The flow, kept for the delete command.
   * @nexthop: Next hop index of the flow.
@@ -57,7 +57,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
   * @ingress_my_mac: Router MAC slot of an ingress virtual port.
   * @my_mac: Router MAC slot held by the flow, negative when none.
   * @pub_ip: Public IP slot held by the flow, negative when none.
-@@ -174,6 +186,7 @@ struct ppe_ft_flow {
+@@ -184,6 +196,7 @@
  	int index;
  	struct ppe_flow_entry entry;
  	u16 nexthop;
@@ -65,7 +65,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	int ingress_my_mac;
  	int my_mac;
  	int pub_ip;
-@@ -229,6 +242,7 @@ static_assert(offsetof(struct ppe_ft_tun
+@@ -242,6 +255,7 @@
  				 PPE_FT_PPPOE_SESSIONS)
  
  #define PPE_FT_HOST_HASH_BITS	8
@@ -73,7 +73,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  enum ppe_ft_reject_reason {
  	PPE_FT_REJECT_PARSE,
-@@ -277,6 +291,7 @@ struct ppe_ft_host {
+@@ -290,6 +304,7 @@
   * @lock: Serializes rule installation, removal and the allocators.
   * @flows: Offloaded flows, keyed by flow cookie.
   * @nexthop_used: Allocation bitmap of the next hop entries.
@@ -81,7 +81,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
   * @my_macs: Refcounted router MAC slots.
   * @pub_ips: Refcounted public IP slots.
   * @pppoe: Refcounted PPPoE session slots.
-@@ -302,6 +317,7 @@ struct ppe_flowtable {
+@@ -315,6 +330,7 @@
  	atomic_long_t rejects[PPE_FT_REJECT_MAX];
  	DECLARE_HASHTABLE(hosts, PPE_FT_HOST_HASH_BITS);
  	DECLARE_BITMAP(nexthop_used, PPE_NEXTHOP_TBL_ENTRIES);
@@ -89,14 +89,14 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	struct ppe_ft_my_mac my_macs[PPE_MY_MAC_TBL_ENTRIES];
  	struct ppe_ft_pub_ip pub_ips[PPE_PUB_IP_TBL_ENTRIES];
  	struct ppe_ft_pppoe pppoe[PPE_FT_PPPOE_SESSIONS];
-@@ -1687,6 +1703,84 @@ static void ppe_ft_tunnel_put(struct ppe
+@@ -1823,6 +1839,84 @@
  	memset(tunnel, 0, sizeof(*tunnel));
  }
  
 +static u32 ppe_ft_nexthop_key(const struct ppe_flow_nexthop *nh)
 +{
 +	u32 port = nh->port | nh->l3_if << 8 | nh->pub_ip_index << 16;
-+	u32 tags = (u16)nh->vid;
++	u32 tags = (u16)nh->vid | (u32)(u16)nh->svid << 16;
 +	u32 mac = jhash(nh->mac, ETH_ALEN, 0);
 +
 +	return jhash_3words(port, tags, (__force u32)nh->dnat_ip, mac);
@@ -106,11 +106,11 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 +				 const struct ppe_flow_nexthop *b)
 +{
 +	/* Do not hash or compare structure padding. All hardware rewrite
-+	 * fields participate, including the VLAN tag and the DNAT address.
++	 * fields participate, including both tags and the DNAT address.
 +	 */
 +	return a->port == b->port && a->l3_if == b->l3_if &&
 +	       ether_addr_equal(a->mac, b->mac) && a->vid == b->vid &&
-+	       a->pub_ip_index == b->pub_ip_index &&
++	       a->svid == b->svid && a->pub_ip_index == b->pub_ip_index &&
 +	       a->dnat_ip == b->dnat_ip;
 +}
 +
@@ -174,7 +174,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  /* Hash key of a flow's source IP for the host refcount table. */
  static u32 ppe_ft_host_key(const struct ppe_flow_entry *flow)
  {
-@@ -1854,7 +1948,7 @@ static int ppe_ft_flow_replace(struct pp
+@@ -2023,7 +2117,7 @@
  	struct in6_addr lwt_local = {}, lwt_remote = {};
  	u8 lwt_hop_limit = 0;
  	bool tunnel_flow, tunnel_encap = false, lwt_tunnel = false;
@@ -183,7 +183,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	int pppoe_pushes = 0, csums = 0;
  	int iport = -1, imtu = 0;
  
-@@ -2575,23 +2669,19 @@ put_idev:
+@@ -2857,23 +2951,19 @@
  			goto err_my_mac;
  	}
  
@@ -214,7 +214,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  	ret = ppe_flow_entry_add(ft->ppe_dev, &flow->entry);
  	if (ret < 0)
-@@ -2617,7 +2707,6 @@ put_idev:
+@@ -2899,8 +2989,7 @@
  		}
  	}
  
@@ -222,7 +222,8 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	list_add_tail(&flow->block_node, &block->flows);
  	mutex_unlock(&ft->lock);
  	if (tdev)
-@@ -2626,19 +2715,19 @@ put_idev:
+ 		dev_put(tdev);
+@@ -2908,19 +2997,19 @@
  
  err_hw_flow:
  	if (!ppe_ft_flow_hw_del(ft, flow)) {
@@ -247,7 +248,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  err_my_mac:
  	ppe_ft_my_mac_put(ft, flow->my_mac);
  err_pppoe:
-@@ -2694,7 +2783,7 @@ static int ppe_ft_flow_destroy(struct pp
+@@ -2977,7 +3066,7 @@
  
  	if (ppe_ft_flow_hw_del(ft, flow)) {
  		ppe_ft_host_put(ft, &flow->entry);
@@ -256,7 +257,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  		ppe_ft_my_mac_put(ft, flow->my_mac);
  		ppe_ft_my_mac_put(ft, flow->ingress_my_mac);
  		ppe_ft_pppoe_put(ft, flow->pppoe);
-@@ -3344,12 +3433,18 @@ static int ppe_ft_flows_show(struct seq_
+@@ -3716,12 +3805,18 @@
  	struct ppe_flowtable *ft = seq->private;
  	struct rhashtable_iter iter;
  	struct ppe_ft_flow *flow;
@@ -276,25 +277,25 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	mutex_unlock(&ft->lock);
  
  	seq_printf(seq,
-@@ -3365,6 +3460,9 @@ static int ppe_ft_flows_show(struct seq_
+@@ -3736,6 +3831,9 @@
+ 		seq_printf(seq, " %s:%ld", ppe_ft_reject_names[i],
  			   atomic_long_read(&ft->rejects[i]));
  	seq_putc(seq, '\n');
- 
++
 +	seq_printf(seq, "nexthops used:%u capacity:%u references:%u\n",
 +		   nh_used, ft->ppe_dev->variant->num_nexthop_entries, nh_refs);
-+
+ 
  	rhashtable_walk_enter(&ft->flows, &iter);
  	rhashtable_walk_start(&iter);
- 	while ((flow = rhashtable_walk_next(&iter))) {
-@@ -3587,6 +3685,7 @@ int ppe_flowtable_setup(struct ppe_devic
+@@ -3966,6 +4064,7 @@
  	}
  
  	hash_init(ft->hosts);
 +	hash_init(ft->nexthops);
- 	ft->ppp_nb.notifier_call = ppe_ft_ppp_event;
- 	ppe_dev->flowtable = ft;
- 
-@@ -3631,6 +3730,7 @@ void ppe_flowtable_destroy(struct ppe_de
+ 	ft->dsa_netdev_nb.notifier_call = ppe_ft_dsa_netdev_event;
+ 	ret = register_netdevice_notifier(&ft->dsa_netdev_nb);
+ 	if (ret)
+@@ -4024,6 +4123,7 @@
  	struct ppe_flowtable *ft = ppe_dev->flowtable;
  	struct ppe_ft_flow *flow, *flow_tmp;
  	struct ppe_ft_host *host;
@@ -302,7 +303,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  	struct hlist_node *tmp;
  	int i;
  
-@@ -3666,6 +3766,10 @@ void ppe_flowtable_destroy(struct ppe_de
+@@ -4061,6 +4161,10 @@
  		hash_del(&host->node);
  		kfree(host);
  	}
