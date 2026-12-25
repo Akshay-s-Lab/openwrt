@@ -99,10 +99,10 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 +		return;
 +
 +	dma_sync_single_for_cpu(ab->dev, srng->ring_base_paddr + tp * sizeof(u32),
-+				(end - tp) * sizeof(u32), DMA_FROM_DEVICE);
++				(end - tp) * sizeof(u32), DMA_BIDIRECTIONAL);
 +	if (hp && hp < tp)
 +		dma_sync_single_for_cpu(ab->dev, srng->ring_base_paddr,
-+					hp * sizeof(u32), DMA_FROM_DEVICE);
++					hp * sizeof(u32), DMA_BIDIRECTIONAL);
 +}
 +
  void ath12k_hal_srng_access_begin(struct ath12k_base *ab, struct hal_srng *srng)

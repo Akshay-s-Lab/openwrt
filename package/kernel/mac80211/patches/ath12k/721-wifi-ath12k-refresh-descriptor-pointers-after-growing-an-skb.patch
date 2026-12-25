@@ -11,23 +11,34 @@ Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
 ---
 --- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
-@@ -423,7 +423,7 @@ static int ath12k_wifi7_dp_rx_msdu_coalesce(struct ath12k_hal *hal,
+@@ -423,7 +423,8 @@ static int ath12k_wifi7_dp_rx_msdu_coalesce(struct ath12k_hal *hal,
  	struct sk_buff *skb;
  	struct ath12k_skb_rxcb *rxcb = ATH12K_SKB_RXCB(first);
  	int buf_first_hdr_len, buf_first_len;
 -	struct hal_rx_desc *ldesc;
 +	struct hal_rx_desc *rx_desc, *ldesc;
++	size_t addr2_offset = 0;
  	int space_extra, rem_len, buf_len;
  	u32 hal_rx_desc_sz = hal->hal_desc_sz;
  	bool is_continuation;
-@@ -472,6 +472,12 @@ static int ath12k_wifi7_dp_rx_msdu_coalesce(struct ath12k_hal *hal,
+@@ -457,6 +458,9 @@ static int ath12k_wifi7_dp_rx_msdu_coalesce(struct ath12k_hal *hal,
+ 	 */
+ 	ath12k_dp_rx_desc_end_tlv_copy(hal, rxcb->rx_desc, ldesc);
+ 
++	if (rx_info->addr2_present)
++		addr2_offset = rx_info->addr2 - (u8 *)rxcb->rx_desc;
++
+ 	space_extra = msdu_len - (buf_first_len + skb_tailroom(first));
+ 	if (space_extra > 0 &&
+ 	    (pskb_expand_head(first, 0, space_extra, GFP_ATOMIC) < 0)) {
+@@ -472,6 +476,12 @@ static int ath12k_wifi7_dp_rx_msdu_coalesce(struct ath12k_hal *hal,
  		return -ENOMEM;
  	}
  
 +	/* pskb_expand_head() moves the descriptor along with the skb head */
 +	rx_desc = (struct hal_rx_desc *)(first->data - buf_first_hdr_len);
 +	if (rx_info->addr2_present)
-+		rx_info->addr2 += (u8 *)rx_desc - (u8 *)rxcb->rx_desc;
++		rx_info->addr2 = (u8 *)rx_desc + addr2_offset;
 +	rxcb->rx_desc = rx_desc;
 +
  	rem_len = msdu_len - buf_first_len;
