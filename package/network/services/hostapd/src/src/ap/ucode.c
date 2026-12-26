@@ -495,9 +495,9 @@ uc_hostapd_bss_delete(uc_vm_t *vm, size_t nargs)
 		hostapd_mbssid_bss_left(iface);
 
 #ifdef CONFIG_IEEE80211BE
-	/* The link STOP_AP flushes every station that holds the link */
+	/* Not every driver can remove a single link of a station. */
 	if (hapd->conf->mld_ap)
-		hostapd_free_link_stas(hapd);
+		hostapd_free_link_sta_mlds(hapd);
 #endif /* CONFIG_IEEE80211BE */
 
 	hostapd_drv_stop_ap(hapd);

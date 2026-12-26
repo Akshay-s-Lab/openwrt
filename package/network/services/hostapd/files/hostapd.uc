@@ -1,6 +1,6 @@
 let libubus = require("ubus");
 import * as uloop from "uloop";
-import { open, readfile, access } from "fs";
+import { open, readfile, access, readlink } from "fs";
 import { wdev_remove, is_equal, vlist_new, phy_is_fullmac, phy_open, wdev_set_radio_mask, wdev_set_up, macaddr_keep, macaddr_sync, macaddr_sync_defer, macaddr_sync_entry, macaddr_release_defer, macaddr_mbssid, mld_prev_match } from "common";
 
 let ubus = libubus.connect(null, 60);
@@ -1874,6 +1874,14 @@ function iface_link_reload_restart(name)
 	iface_restart(reload.phydev, reload.config, reload.old_config);
 }
 
+function phy_keeps_client_links(phy)
+{
+	phy = split(phy, ".")[0];
+	let driver = readlink(`/sys/class/ieee80211/${phy}/device/driver`);
+
+	return index(driver ?? "", "/ath12k") >= 0;
+}
+
 // The restart waits for the expiry of each removal, or for its latest time,
 // where hostapd keeps the link.
 function iface_link_reload_start(name, phydev, config, old_config)
@@ -2024,7 +2032,8 @@ function iface_set_config(name, config)
 		hostapd.printf(`Error reloading config: ${e}\n${e.stacktrace[0].context}`);
 	}
 
-	if (iface_link_reload_start(name, phydev, config, old_config))
+	if (!phy_keeps_client_links(phydev.phy) &&
+	    iface_link_reload_start(name, phydev, config, old_config))
 		return 0;
 
 	hostapd.printf(`Restart interface for phy ${name}`);
@@ -2875,6 +2884,9 @@ let main_obj = {
 			let bss = hostapd.bss[phy]?.[req.args.iface];
 			if (!bss)
 				return libubus.STATUS_NOT_FOUND;
+
+			if (phy_keeps_client_links(phy))
+				return libubus.STATUS_NOT_SUPPORTED;
 
 			let removal = bss.link_remove?.(req.args.count);
 			if (removal == null)
