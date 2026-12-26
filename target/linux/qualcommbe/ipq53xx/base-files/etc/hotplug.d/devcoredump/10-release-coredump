@@ -5,7 +5,8 @@
 # crashed Wi-Fi firmware waits until the devcoredump is read or released,
 # or until it expires after five minutes. Until then every radio is dead
 # while hostapd still reports them up. Release each dump as it appears,
-# after keeping a compressed copy when the overlay has room for one.
+# after keeping a copy with the kernel log when the overlay has room for one.
+# Compress it afterwards, so that recovery does not wait for that.
 #
 # The dumps are firmware RAM and can hold Wi-Fi key material: they are
 # written 0600 into a 0700 directory and never leave the device on their own.
@@ -26,7 +27,7 @@ dev="/sys$DEVPATH"
 [ -f "$dev/data" ] && [ -w "$dev/data" ] || exit 0
 
 dir=/root/coredumps
-keep=4
+keep=8
 min_free_kb=262144
 
 src=$(printf '%s' "$(basename "$(readlink -f "$dev/failing_device")")" |
@@ -41,18 +42,16 @@ grep -q " /overlay " /proc/mounts &&
 	free_kb=$(df -Pk /overlay 2>/dev/null | awk '$NF == "/overlay" { print $4 }')
 if [ "${free_kb:-0}" -ge "$min_free_kb" ] && mkdir -p -m 700 "$dir" &&
    chmod 700 "$dir"; then
-	rm -f "$dir"/*.tmp
-	out="$dir/$(date +%Y%m%d-%H%M%S)-${DEVPATH##*/}-$src.gz"
+	out="$dir/$(date +%Y%m%d-%H%M%S)-${DEVPATH##*/}-$src"
+	{ dmesg; logread -l 300; } > "$out.log.part" 2>/dev/null
+	mv "$out.log.part" "$out.log"
 	# Bounded: procd runs hotplug jobs one at a time, and a stalled write
 	# must not hold up recovery or every later hotplug event.
-	if timeout 60 gzip -c "$dev/data" > "$out.tmp" 2>/dev/null &&
-	   mv "$out.tmp" "$out"; then
+	if timeout 60 cat "$dev/data" > "$out.part" 2>/dev/null &&
+	   mv "$out.part" "$out"; then
 		logger -t coredump "saved $src firmware dump to $out"
-		for old in $(ls -1t "$dir"/*.gz 2>/dev/null | tail -n +$((keep + 1))); do
-			rm -f "$old"
-		done
 	else
-		rm -f "$out.tmp"
+		rm -f "$out.part"
 		logger -t coredump "could not save $src firmware dump"
 	fi
 else
@@ -64,3 +63,17 @@ if echo 1 2>/dev/null > "$dev/data"; then
 else
 	logger -t coredump "could not release $src firmware dump (already gone?)"
 fi
+
+(
+	lock /tmp/coredump.lock
+	for raw in "$dir"/*devcd*; do
+		case "$raw" in *.gz | *.part) continue ;; esac
+		[ -f "$raw" ] && gzip "$raw"
+	done
+	for kind in log.gz gz; do
+		ls -1t "$dir"/*."$kind" 2>/dev/null |
+			{ [ "$kind" = gz ] && grep -v '\.log\.gz$' || cat; } |
+			tail -n +$((keep + 1)) | while read -r old; do rm -f "$old"; done
+	done
+	lock -u /tmp/coredump.lock
+) < /dev/null > /dev/null 2>&1 &
