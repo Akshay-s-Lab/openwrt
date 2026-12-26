@@ -1,0 +1,21 @@
+Subject: [PATCH] wifi: ath12k: enable Direct Switch by default
+
+Use it for single and multi-link stations like the vendor driver.
+ppe_ds=0 keeps all stations on the CPU path.
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -26,11 +26,11 @@
+ #include "hal_rx_desc.h"
+ #include "ppe_ds.h"
+ 
+-static bool ath12k_ppe_ds;
++static bool ath12k_ppe_ds = true;
+ module_param_named(ppe_ds, ath12k_ppe_ds, bool, 0444);
+ MODULE_PARM_DESC(ppe_ds, "Enable PPE Direct Switch on QCN9274");
+ 
+-static bool ath12k_ppe_ds_mlo;
++static bool ath12k_ppe_ds_mlo = true;
+ module_param_named(ppe_ds_mlo, ath12k_ppe_ds_mlo, bool, 0444);
+ MODULE_PARM_DESC(ppe_ds_mlo, "Also use PPE Direct Switch for MLO stations");
+ 

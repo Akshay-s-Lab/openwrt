@@ -1,0 +1,396 @@
+Subject: [PATCH] wifi: ath12k: give each link of an AP MLD its own virtual port
+
+All links of an AP MLD shared one virtual port, which carried the vdev of
+the link that a station used first. Frames for a station on another link
+were looked up on the wrong vdev and dropped once their flow was offloaded.
+
+Allocate a virtual port for each link and lead a station through the one of
+its link, or of its primary link if it uses several. A station that cannot
+use Direct Switch stays on the default port without affecting the others.
+
+Based on "wifi: ath12k: use Direct Switch on multi-link APs" by LS3434.
+
+Link: https://github.com/LS3434/openwrt-sbe1v1k
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/ppe_ds.c
+@@ -68,7 +68,7 @@ struct ath12k_ds_vp {
+ 	struct ath12k *ar;
+ 	u32 vdev;
+ 	int port, bank;
+-	bool reserved, closing, drained, direct;
++	bool reserved, closing, drained, direct, mld;
+ };
+ 
+ struct ath12k_ds_peer {
+@@ -77,9 +77,13 @@ struct ath12k_ds_peer {
+ 	struct ath12k_vif *vif;
+ 	u32 vdev;
+ 	u8 addr[ETH_ALEN];
++	/* Address the bridge knows the station by, the MLD one if it has one. */
++	u8 dst[ETH_ALEN];
+ 	struct net_device *dev;
++	int port;
++	u8 links;
+ 	enum ath12k_ds_fallback fallback;
+-	bool enabled, authorized;
++	bool enabled, authorized, published, mld;
+ };
+ 
+ struct ath12k_ds {
+@@ -422,9 +426,9 @@ static int ath12k_ds_stats_show(struct seq_file *seq, void *unused)
+ 			   ds->fallback_events[i]);
+ 	seq_putc(seq, '\n');
+ 	list_for_each_entry(peer, &ds->peers, list)
+-		seq_printf(seq, "peer:%pM device:%s submitted:%u authorized:%u fallback:%s\n",
+-			   peer->addr, peer->dev->name, peer->enabled,
+-			   peer->authorized,
++		seq_printf(seq, "peer:%pM device:%s port:%d submitted:%u authorized:%u published:%u fallback:%s\n",
++			   peer->addr, peer->dev->name, peer->port, peer->enabled,
++			   peer->authorized, peer->published,
+ 			   ath12k_ds_fallback_names[peer->fallback]);
+ 	seq_printf(seq, "tx_complete:%lld rx_recycled:%lld bad_cookie:%lld tx_exception:%lld\n",
+ 		   atomic64_read(&ds->tx_completed), atomic64_read(&ds->rx_recycled),
+@@ -433,9 +437,9 @@ static int ath12k_ds_stats_show(struct seq_file *seq, void *unused)
+ 		   atomic64_read(&ds->tx_acked), atomic64_read(&ds->tx_dropped));
+ 	for (i = 0; i < ATH12K_DS_VP_COUNT; i++)
+ 		if (ds->vps[i].reserved)
+-			seq_printf(seq, "vp:%d device:%s port:%d bank:%d closing:%u direct:%u\n",
++			seq_printf(seq, "vp:%d device:%s vdev:%u port:%d bank:%d closing:%u direct:%u\n",
+ 				   i, ds->vps[i].dev ? ds->vps[i].dev->name : "<removed>",
+-				   ds->vps[i].port,
++				   ds->vps[i].vdev, ds->vps[i].port,
+ 				   ds->vps[i].bank, ds->vps[i].closing, ds->vps[i].direct);
+ 	mutex_unlock(&ds->control_lock);
+ 	return 0;
+@@ -674,16 +678,28 @@ static int ath12k_ds_start(struct ath12k_ds *ds)
+ 	return ret;
+ }
+ 
++/* An AP MLD has a VP for each of its links, any other AP has one. */
++static bool ath12k_ds_vp_serves(const struct ath12k_ds_vp *vp,
++				const struct ath12k_link_vif *arvif)
++{
++	if (vp->vif != arvif->ahvif)
++		return false;
++
++	return !vp->mld ||
++	       (vp->ar == arvif->ar && vp->vdev == arvif->vdev_id);
++}
++
+ static int ath12k_ds_bind_vif(struct ath12k_ds *ds, struct ath12k_link_vif *arvif)
+ {
+ 	struct ath12k_vif *vif = arvif->ahvif;
+ 	struct wireless_dev *wdev = ieee80211_vif_to_wdev(vif->vif);
+ 	struct ath12k_ds_vp *vp;
+ 	u32 config, bank_config;
++	bool mld = ieee80211_vif_is_mld(vif->vif);
+ 	int i, ret, bank, port;
+ 
+ 	for (i = 0; i < ATH12K_DS_VP_COUNT; i++)
+-		if (ds->vps[i].vif == vif)
++		if (ath12k_ds_vp_serves(&ds->vps[i], arvif))
+ 			return ds->vps[i].closing ? -ESHUTDOWN : ds->vps[i].port;
+ 	for (i = 0; i < ATH12K_DS_VP_COUNT; i++)
+ 		if (!ds->vps[i].reserved)
+@@ -704,7 +720,10 @@ static int ath12k_ds_bind_vif(struct ath12k_ds *ds, struct ath12k_link_vif *arvi
+ 	bank = ath12k_dp_tx_get_bank_config(ds->dp, bank_config);
+ 	if (bank < 0)
+ 		return -ENOSPC;
+-	port = qcom_ppe_ds_vp_alloc(ds->handle, wdev->netdev);
++	if (mld)
++		port = qcom_ppe_ds_vp_alloc_own(ds->handle, wdev->netdev);
++	else
++		port = qcom_ppe_ds_vp_alloc(ds->handle, wdev->netdev);
+ 	if (port < 0) {
+ 		ath12k_dp_tx_put_bank_profile(ds->dp, bank);
+ 		return port;
+@@ -719,6 +738,7 @@ static int ath12k_ds_bind_vif(struct ath12k_ds *ds, struct ath12k_link_vif *arvi
+ 	/* Publish direct delivery only after all tracked peer submissions. */
+ 	vp = &ds->vps[i];
+ 	vp->reserved = true;
++	vp->mld = mld;
+ 	vp->vif = vif;
+ 	vp->dev = wdev->netdev;
+ 	dev_hold(vp->dev);
+@@ -729,19 +749,45 @@ static int ath12k_ds_bind_vif(struct ath12k_ds *ds, struct ath12k_link_vif *arvi
+ 	return port;
+ }
+ 
+-/* control_lock held. Queue selection belongs to the netdev, not a peer. */
++static bool ath12k_ds_vp_can_direct(struct ath12k_ds *ds,
++				    const struct ath12k_ds_vp *vp)
++{
++	struct ath12k_ds_peer *peer;
++	bool found = false;
++
++	lockdep_assert_held(&ds->control_lock);
++	list_for_each_entry(peer, &ds->peers, list) {
++		if (peer->vif != vp->vif)
++			continue;
++		if (vp->mld) {
++			if (peer->published && peer->port == vp->port)
++				return true;
++			continue;
++		}
++		found = true;
++		if (!peer->enabled || !peer->authorized)
++			return false;
++	}
++	return found;
++}
++
++/* control_lock held. Queue selection belongs to a VP, not to a peer. */
+ static int ath12k_ds_route_vif(struct ath12k_ds *ds, struct ath12k_vif *vif,
+-			       bool direct)
++			       bool allow)
+ {
+ 	struct ath12k_ds_vp *vp;
++	bool direct;
+ 	int i, ret;
+ 
+ 	lockdep_assert_held(&ds->control_lock);
+ 	for (i = 0; i < ATH12K_DS_VP_COUNT; i++) {
+ 		vp = &ds->vps[i];
+-		if (vp->vif != vif || vp->direct == direct)
++		if (vp->vif != vif || (!allow && vp->mld))
+ 			continue;
+-		if (direct && (vp->closing || ds->stopped || ds->faulted))
++		direct = allow && !vp->closing && ath12k_ds_vp_can_direct(ds, vp);
++		if (vp->direct == direct)
++			continue;
++		if (direct && (ds->stopped || ds->faulted))
+ 			return -ESHUTDOWN;
+ 		ret = qcom_ppe_ds_vp_route(ds->handle, vp->port, direct);
+ 		if (ret) {
+@@ -757,22 +803,47 @@ static int ath12k_ds_route_vif(struct ath12k_ds *ds, struct ath12k_vif *vif,
+ 	return 0;
+ }
+ 
+-/* Keep CPU delivery while any authorized peer lacks a submitted route. */
+-static bool ath12k_ds_vif_can_direct(struct ath12k_ds *ds,
+-				     struct ath12k_vif *vif)
++static bool ath12k_ds_same_sta(const struct ath12k_ds_peer *a,
++			       const struct ath12k_ds_peer *b)
+ {
+-	struct ath12k_ds_peer *peer;
+-	bool found = false;
++	return a->vif == b->vif && ether_addr_equal(a->dst, b->dst);
++}
++
++/* Every link of a station needs a submitted route before its frames use the VP. */
++static int ath12k_ds_publish(struct ath12k_ds *ds, struct ath12k_ds_peer *peer,
++			     bool allow)
++{
++	struct ath12k_ds_peer *link;
++	bool published = false;
++	int port = -1, tracked = 0, ret = 0;
+ 
+ 	lockdep_assert_held(&ds->control_lock);
+-	list_for_each_entry(peer, &ds->peers, list) {
+-		if (peer->vif != vif)
++	if (!peer->mld)
++		return 0;
++	list_for_each_entry(link, &ds->peers, list) {
++		if (!ath12k_ds_same_sta(link, peer))
+ 			continue;
+-		found = true;
+-		if (!peer->enabled || !peer->authorized)
+-			return false;
++		tracked++;
++		if (link->published) {
++			published = true;
++			port = link->port;
++		}
++		if (!link->enabled || !link->authorized || link->port != peer->port)
++			allow = false;
+ 	}
+-	return found;
++	allow = allow && tracked == peer->links;
++	if (allow && !published)
++		ret = qcom_ppe_ds_peer_add(ds->handle, peer->dev, peer->dst, peer->port);
++	else if (!allow && published)
++		ret = qcom_ppe_ds_peer_del(ds->handle, peer->dst, port);
++	if (ret == -EIO)
++		ath12k_ds_fault(ds);
++	if (ret)
++		return ret;
++	list_for_each_entry(link, &ds->peers, list)
++		if (ath12k_ds_same_sta(link, peer))
++			link->published = allow;
++	return 0;
+ }
+ 
+ static int ath12k_ds_peer_disable(struct ath12k_ds_peer *peer)
+@@ -793,6 +864,7 @@ static int ath12k_ds_peer_cpu(struct ath12k_ds *ds,
+ {
+ 	int ret, error;
+ 
++	ath12k_ds_publish(ds, peer, false);
+ 	ret = ath12k_ds_route_vif(ds, peer->vif, false);
+ 	error = ath12k_ds_peer_disable(peer);
+ 	if (error) {
+@@ -850,7 +922,6 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 	struct ath12k_link_vif *primary;
+ 	struct wireless_dev *wdev;
+ 	enum ath12k_ds_fallback fallback;
+-	bool direct;
+ 	int port, ret = 0;
+ 
+ 	if (arvif->ahvif->vif->type != NL80211_IFTYPE_AP)
+@@ -865,9 +936,6 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 		fallback = ATH12K_DS_FALLBACK_AP_VLAN;
+ 	if (sta->mlo && !ath12k_ppe_ds_mlo)
+ 		fallback = ATH12K_DS_FALLBACK_MLO;
+-	/* All links of an AP MLD share one VP. A station that the radio with
+-	 * the DS rings cannot reach keeps the whole VP on the CPU.
+-	 */
+ 	if (!ds) {
+ 		fallback = ATH12K_DS_FALLBACK_RADIO;
+ 		ds = ath12k_ds_find(ar->ab->ag);
+@@ -891,10 +959,13 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 								arvif->vdev_id, port, true);
+ 				if (ret)
+ 					goto peer_fault;
++				peer->port = port;
+ 				WRITE_ONCE(peer->enabled, true);
+ 			}
+-			direct = ath12k_ds_vif_can_direct(ds, arvif->ahvif);
+-			ret = ath12k_ds_route_vif(ds, arvif->ahvif, direct);
++			ret = ath12k_ds_publish(ds, peer, true);
++			if (ret)
++				goto peer_fallback;
++			ret = ath12k_ds_route_vif(ds, arvif->ahvif, true);
+ 			goto unlock;
+ 		}
+ 	wdev = ieee80211_vif_to_wdev(arvif->ahvif->vif);
+@@ -915,24 +986,31 @@ static int ath12k_ds_peer_update(struct ath12k *ar,
+ 	peer->dev = wdev->netdev;
+ 	peer->fallback = fallback;
+ 	peer->authorized = authorized;
++	peer->port = -1;
++	peer->mld = ieee80211_vif_is_mld(arvif->ahvif->vif);
++	peer->links = sta->mlo ? hweight16(sta->valid_links) : 1;
+ 	ether_addr_copy(peer->addr, arsta->addr);
++	ether_addr_copy(peer->dst, sta->addr);
+ 	dev_hold(peer->dev);
+ 	list_add_tail(&peer->list, &ds->peers);
+ 	if (fallback) {
+ 		ds->fallback_events[fallback]++;
+-		ret = ath12k_ds_route_vif(ds, arvif->ahvif, false);
++		ath12k_ds_publish(ds, peer, false);
++		ret = ath12k_ds_route_vif(ds, arvif->ahvif, true);
+ 		goto unlock;
+ 	}
+ 	port = ath12k_ds_bind_vif(ds, primary);
+ 	if (port < 0)
+ 		goto peer_fallback;
+-	direct = authorized || ar->ab->hw_rev != ATH12K_HW_QCN9274_HW10;
+-	ret = ath12k_wmi_config_peer_ds(ar, arsta->addr, arvif->vdev_id, port, direct);
++	ret = ath12k_wmi_config_peer_ds(ar, arsta->addr, arvif->vdev_id, port, true);
+ 	if (ret)
+ 		goto peer_fault;
+-	WRITE_ONCE(peer->enabled, direct);
+-	ret = ath12k_ds_route_vif(ds, arvif->ahvif,
+-				  ath12k_ds_vif_can_direct(ds, arvif->ahvif));
++	peer->port = port;
++	WRITE_ONCE(peer->enabled, true);
++	ret = ath12k_ds_publish(ds, peer, true);
++	if (ret)
++		goto peer_fallback;
++	ret = ath12k_ds_route_vif(ds, arvif->ahvif, true);
+ 	if (!ret)
+ 		goto unlock;
+ peer_fault:
+@@ -979,9 +1057,13 @@ int ath12k_wifi7_ds_sta_state(struct ath12k *ar,
+ 			dev_put(peer->dev);
+ 			kfree(peer);
+ 		}
+-		if (!ds->stopped && !ds->faulted)
+-			ath12k_ds_route_vif(ds, arvif->ahvif,
+-					    ath12k_ds_vif_can_direct(ds, arvif->ahvif));
++		if (!ds->stopped && !ds->faulted) {
++			/* The station may go on with its other links. */
++			list_for_each_entry(peer, &ds->peers, list)
++				if (peer->vif == arvif->ahvif && !peer->published)
++					ath12k_ds_publish(ds, peer, true);
++			ath12k_ds_route_vif(ds, arvif->ahvif, true);
++		}
+ 		mutex_unlock(&ds->control_lock);
+ 	}
+ 	return ret;
+@@ -1038,50 +1120,12 @@ static bool ath12k_ds_peer_loses_vp(struct ath12k_ds *ds,
+ 	if (peer->vif != arvif->ahvif)
+ 		return false;
+ 	for (i = 0; i < ATH12K_DS_VP_COUNT; i++)
+-		if (ath12k_ds_vp_owned(&ds->vps[i], arvif))
++		if (ath12k_ds_vp_owned(&ds->vps[i], arvif) &&
++		    ds->vps[i].port == peer->port)
+ 			return true;
+ 	return false;
+ }
+ 
+-static struct ath12k_link_vif *
+-ath12k_ds_remaining_arvif(struct ath12k_ds *ds, const struct ath12k_link_vif *removed)
+-{
+-	struct ath12k_vif *ahvif = removed->ahvif;
+-	struct ath12k_link_vif *arvif;
+-	int i;
+-
+-	for (i = 0; i < IEEE80211_MLD_MAX_NUM_LINKS; i++) {
+-		arvif = wiphy_dereference(removed->ar->ah->hw->wiphy, ahvif->link[i]);
+-		if (arvif && arvif != removed && arvif->is_started && arvif->ar &&
+-		    ath12k_ab_to_dp(arvif->ar->ab)->ds == ds)
+-			return arvif;
+-	}
+-
+-	return NULL;
+-}
+-
+-static void ath12k_ds_rebind_peers(struct ath12k_ds *ds,
+-				   const struct ath12k_link_vif *removed)
+-{
+-	struct ath12k_link_vif *arvif = ath12k_ds_remaining_arvif(ds, removed);
+-	struct ath12k_ds_peer *peer;
+-	int port;
+-
+-	if (!arvif)
+-		return;
+-	list_for_each_entry(peer, &ds->peers, list) {
+-		if (peer->vif != removed->ahvif || peer->enabled ||
+-		    !peer->authorized || peer->fallback)
+-			continue;
+-		port = ath12k_ds_bind_vif(ds, arvif);
+-		if (port < 0)
+-			return;
+-		if (ath12k_wmi_config_peer_ds(peer->ar, peer->addr, peer->vdev, port, true))
+-			return;
+-		WRITE_ONCE(peer->enabled, true);
+-	}
+-}
+-
+ void ath12k_wifi7_ds_vif_remove(struct ath12k_link_vif *arvif,
+ 			       bool before, bool deleted)
+ {
+@@ -1132,6 +1176,7 @@ void ath12k_wifi7_ds_vif_remove(struct ath12k_link_vif *arvif,
+ 				if (!ath12k_ds_peer_ends(peer, arvif) &&
+ 				    !ath12k_ds_peer_loses_vp(ds, peer, arvif))
+ 					continue;
++				ath12k_ds_publish(ds, peer, false);
+ 				if (ath12k_ds_peer_disable(peer))
+ 					fault = true;
+ 				if (!ath12k_ds_peer_ends(peer, arvif))
+@@ -1175,11 +1220,8 @@ void ath12k_wifi7_ds_vif_remove(struct ath12k_link_vif *arvif,
+ 				memset(vp, 0, sizeof(*vp));
+ 			}
+ 		}
+-		if (!before && !fault && !ds->stopped && !ds->faulted) {
+-			ath12k_ds_rebind_peers(ds, arvif);
+-			ath12k_ds_route_vif(ds, arvif->ahvif,
+-					    ath12k_ds_vif_can_direct(ds, arvif->ahvif));
+-		}
++		if (!before && !fault && !ds->stopped && !ds->faulted)
++			ath12k_ds_route_vif(ds, arvif->ahvif, true);
+ 		mutex_unlock(&ds->control_lock);
+ 		if (fault)
+ 			ath12k_ds_fault(ds);
