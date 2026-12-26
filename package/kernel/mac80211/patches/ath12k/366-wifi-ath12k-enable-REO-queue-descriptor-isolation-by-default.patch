@@ -1,0 +1,32 @@
+Subject: [PATCH] wifi: ath12k: enable REO queue descriptor isolation by default
+
+A GL-BE9300 panicked in __kmalloc() while hostapd added a station,
+allocating a REO queue descriptor from kmalloc-2k whose free list had
+been overwritten, two minutes after a Wi-Fi down/up had freed the REO
+queues of every station. That matches hardware writing into a REO queue
+descriptor after it was freed.
+
+Turn reoq_debug (345) on by default: the descriptors then come from
+their own slab, so a late hardware write cannot corrupt kmalloc-2k, and
+a write into a quarantined descriptor is reported with a hexdump.
+reoq_debug=0 on the module command line restores kzalloc()/kfree().
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -365,10 +365,11 @@
+  * reoq_debug=1, keep them out of the generic kmalloc-2k cache (netlink
+  * sockets live there), and hold freed ones back, poisoned, so a late
+  * hardware write is caught instead of landing in an unrelated object.
+- * Diagnostic only, off by default. Read once at module load (0444): the
+- * allocator must not change while descriptors are outstanding.
++ * On by default (reoq_debug=0 restores kzalloc()/kfree()). Read once at
++ * module load (0444): the allocator must not change while descriptors are
++ * outstanding.
+  */
+-static bool ath12k_reoq_debug;
++static bool ath12k_reoq_debug = true;
+ module_param_named(reoq_debug, ath12k_reoq_debug, bool, 0444);
+ MODULE_PARM_DESC(reoq_debug,
+ 		 "Isolate REO queue descriptors in their own slab and report writes after free (diagnostic)");
