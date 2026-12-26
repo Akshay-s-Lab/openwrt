@@ -1,0 +1,24 @@
+From: Julius Bairaktaris
+Subject: [PATCH ath-next v2 14/14] wifi: ath12k: send the queued management frames of a removed interface
+
+The frames of a vif stay on wmi_mgmt_tx_queue when the interface is
+removed. When the work runs, the link is gone and it drops them, such as
+the deauthentication of an AP that is taken down. To find that out it
+reads the ahvif, which is freed with the interface.
+
+mac80211 no longer transmits on the vif at this point. Flush the work
+while the vdev still exists.
+
+Fixes: d889913205cf ("wifi: ath12k: driver for Qualcomm Wi-Fi 7 devices")
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -4360,6 +4360,7 @@ static void ath12k_mac_remove_link_interface(struct ieee80211_hw *hw,
+ 
+ 	cancel_delayed_work_sync(&arvif->connection_loss_work);
+ 	wiphy_work_cancel(ath12k_ar_to_hw(ar)->wiphy, &arvif->bcn_tx_work);
++	wiphy_work_flush(ath12k_ar_to_hw(ar)->wiphy, &ar->wmi_mgmt_tx_work);
+ 
+ 	ath12k_dbg(ar->ab, ATH12K_DBG_MAC, "mac remove link interface (vdev %d link id %d)",
+ 		   arvif->vdev_id, arvif->link_id);
