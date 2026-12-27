@@ -72,7 +72,7 @@ jobs:
       - name: Configure
         run: |
           cp configs/router.config .config
-          printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
+          printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_AUTOREMOVE=y\n' >> .config
           make defconfig
 
           missing=0
@@ -88,8 +88,36 @@ jobs:
           key: ccache-ipq53xx-${{ github.sha }}
           restore-keys: ccache-ipq53xx-
 
+      - name: Restore build tools
+        id: tools
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            staging_dir/host
+            build_dir/host
+          key: tools-ipq53xx-${{ hashFiles('tools/**', 'include/*.mk', 'rules.mk', 'configs/router.config', '.github/workflows/flint3.yml') }}
+
+      - name: Refresh build tools
+        if: steps.tools.outputs.cache-hit == 'true'
+        run: ./scripts/ext-tools.sh --refresh
+
       - name: Download sources
         run: make download -j8
+
+      - name: Compile build tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        env:
+          CCACHE_MAXSIZE: 3G
+        run: make tools/install -j"$(nproc)" || make tools/install -j1 V=s
+
+      - name: Save build tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            staging_dir/host
+            build_dir/host
+          key: ${{ steps.tools.outputs.cache-primary-key }}
 
       - name: Build
         env:
