@@ -1,0 +1,31 @@
+From: Akshay Kakatkar <me@kakatkarakshay.dev>
+Subject: [PATCH] wifi: ath12k: do not pin page fragments with RX buffers
+
+RX buffers come from dev_alloc_skb(), which cuts them from 32 KiB blocks
+shared with short-lived skbs. A buffer can wait in the ring for a long time
+with little traffic, and keeps its whole block allocated. With 8192 buffers
+per chip and two chips that adds up to 512 MiB, more than half of the memory
+of a GL-BE9300, whose free memory fell from 340 MB to 40 MB within an hour.
+
+Allocate the buffers with alloc_skb(), so that each one only holds its own
+memory.
+
+Signed-off-by: Akshay Kakatkar <me@kakatkarakshay.dev>
+---
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -138,11 +138,12 @@
+ 	}
+ 
+ 	while (num_remain > 0) {
+-		skb = dev_alloc_skb(DP_RX_BUFFER_SIZE +
+-				    DP_RX_BUFFER_ALIGN_SIZE);
++		skb = alloc_skb(NET_SKB_PAD + DP_RX_BUFFER_SIZE +
++				DP_RX_BUFFER_ALIGN_SIZE, GFP_ATOMIC);
+ 		if (!skb)
+ 			break;
+ 
++		skb_reserve(skb, NET_SKB_PAD);
+ 		if (!IS_ALIGNED((unsigned long)skb->data,
+ 				DP_RX_BUFFER_ALIGN_SIZE)) {
+ 			skb_pull(skb,
