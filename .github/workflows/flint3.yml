@@ -13,41 +13,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tag:
+  version:
     if: github.event_name == 'schedule'
     runs-on: self-hosted
     permissions:
-      contents: write
+      contents: read
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: gl-be9300
           fetch-depth: 0
 
-      - id: tag
+      - id: version
         run: |
-          if [ -z "$(git log --since='24 hours ago' --format=%h)" ]; then
-            echo "No commits in the last 24 hours, nothing to release"
+          if git describe --tags --exact-match --match '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]' HEAD 2>/dev/null; then
+            echo "The newest commit is already released"
             exit 0
           fi
-
-          tag="$(date -u -d '1 day ago' +%Y.%m.%d)"
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            echo "Tag $tag already exists, nothing to release"
-            exit 0
-          fi
-
-          git tag "$tag"
-          git push origin "$tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag=$(date -u -d '1 day ago' +%Y.%m.%d)" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: tag
+    needs: version
     if: >-
-      !cancelled() && needs.tag.result != 'failure' &&
-      (github.event_name != 'schedule' || needs.tag.outputs.tag != '')
+      !cancelled() && needs.version.result != 'failure' &&
+      (github.event_name != 'schedule' || needs.version.outputs.tag != '')
     runs-on: self-hosted-xl
     timeout-minutes: 360
     permissions:
@@ -104,7 +94,7 @@ jobs:
         run: make -j"$(nproc)" || make -j1 V=s
 
       - name: Collect changes since the previous release
-        if: needs.tag.outputs.tag != ''
+        if: needs.version.outputs.tag != ''
         id: changes
         run: |
           previous="$(git describe --tags --abbrev=0 \
@@ -116,7 +106,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Draft release notes
-        if: needs.tag.outputs.tag != ''
+        if: needs.version.outputs.tag != ''
         id: notes
         continue-on-error: true
         uses: openai/codex-action@v1.11
@@ -126,7 +116,7 @@ jobs:
           model: ${{ vars.CODEX_MODEL }}
           permission-profile: ':read-only'
           prompt: |
-            Write release notes for OpenWrt firmware ${{ needs.tag.outputs.tag }} for the
+            Write release notes for OpenWrt firmware ${{ needs.version.outputs.tag }} for the
             GL.iNet GL-BE9300 (Flint 3), built from this repository.
 
             Commits since the previous release:
@@ -137,10 +127,10 @@ jobs:
             invent changes and do not speculate about untested behaviour.
 
       - name: Publish release
-        if: needs.tag.outputs.tag != ''
+        if: needs.version.outputs.tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.tag.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
           NOTES: ${{ steps.notes.outputs.final-message }}
         working-directory: bin/targets/qualcommbe/ipq53xx
         run: |
@@ -155,6 +145,7 @@ jobs:
           fi
 
           gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
             --title "$TAG" \
             --notes-file notes.md \
             --generate-notes \
