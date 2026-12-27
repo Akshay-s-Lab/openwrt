@@ -72,6 +72,7 @@ jobs:
       - name: Configure
         run: |
           cp configs/router.config .config
+          printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
           make defconfig
 
           missing=0
@@ -80,18 +81,22 @@ jobs:
           done < <(grep -v '^#' configs/router.config | grep .)
           [ "$missing" = 0 ]
 
-      - name: Cache downloads
+      - name: Cache compiler output
         uses: actions/cache@v6
         with:
-          path: dl
-          key: dl-ipq53xx-${{ github.sha }}
-          restore-keys: dl-ipq53xx-
+          path: .ccache
+          key: ccache-ipq53xx-${{ github.sha }}
+          restore-keys: ccache-ipq53xx-
 
       - name: Download sources
         run: make download -j8
 
       - name: Build
-        run: make -j"$(nproc)" || make -j1 V=s
+        env:
+          CCACHE_MAXSIZE: 3G
+        run: |
+          make -j"$(nproc)" || make -j1 V=s
+          staging_dir/host/bin/ccache --dir .ccache --show-stats
 
       - name: Collect changes since the previous release
         if: needs.version.outputs.tag != ''
