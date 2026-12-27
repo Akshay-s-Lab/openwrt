@@ -19,7 +19,7 @@ env:
 jobs:
   tag:
     if: github.event_name == 'schedule'
-    runs-on: self-hosted-xl
+    runs-on: self-hosted
     permissions:
       contents: write
     outputs:
