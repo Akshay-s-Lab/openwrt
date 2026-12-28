@@ -33,8 +33,51 @@ jobs:
           fi
           echo "tag=$(date -u -d '1 day ago' +%Y.%m.%d)" >> "$GITHUB_OUTPUT"
 
-  build:
+  notes:
     needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      notes: ${{ steps.notes.outputs.final-message }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Collect changes since the previous release
+        id: changes
+        run: |
+          previous="$(git describe --tags --abbrev=0 \
+            --match '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]' HEAD^ 2>/dev/null || true)"
+          {
+            echo 'log<<CHANGES_EOF'
+            git log --first-parent --format='%h %s' ${previous:+"$previous..HEAD"} -n 200
+            echo 'CHANGES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Draft release notes
+        id: notes
+        uses: openai/codex-action@v1.16
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          responses-api-endpoint: ${{ secrets.CODEX_BASE_URL }}
+          model: ${{ vars.CODEX_MODEL }}
+          permission-profile: ':read-only'
+          prompt: |
+            Write release notes for OpenWrt firmware ${{ needs.version.outputs.tag }} for the
+            GL.iNet GL-BE9300 (Flint 3), built from this repository.
+
+            Commits since the previous release:
+            ${{ steps.changes.outputs.log }}
+
+            Read the repository where a commit subject alone is unclear. Open with a one-line
+            summary, then grouped bullets. Describe only what these commits changed; do not
+            invent changes and do not speculate about untested behaviour.
+
+  build:
+    needs: [version, notes]
     if: >-
       !cancelled() && needs.version.result != 'failure' &&
       (github.event_name != 'schedule' || needs.version.outputs.tag != '')
@@ -126,45 +169,12 @@ jobs:
           make -j"$(nproc)" || make -j1 V=s
           staging_dir/host/bin/ccache --dir .ccache --show-stats
 
-      - name: Collect changes since the previous release
-        if: needs.version.outputs.tag != ''
-        id: changes
-        run: |
-          previous="$(git describe --tags --abbrev=0 \
-            --match '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]' HEAD^ 2>/dev/null || true)"
-          {
-            echo 'log<<CHANGES_EOF'
-            git log --first-parent --format='%h %s' ${previous:+"$previous..HEAD"} -n 200
-            echo 'CHANGES_EOF'
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Draft release notes
-        if: needs.version.outputs.tag != ''
-        id: notes
-        continue-on-error: true
-        uses: openai/codex-action@v1.16
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          responses-api-endpoint: ${{ secrets.CODEX_BASE_URL }}
-          model: ${{ vars.CODEX_MODEL }}
-          permission-profile: ':read-only'
-          prompt: |
-            Write release notes for OpenWrt firmware ${{ needs.version.outputs.tag }} for the
-            GL.iNet GL-BE9300 (Flint 3), built from this repository.
-
-            Commits since the previous release:
-            ${{ steps.changes.outputs.log }}
-
-            Read the repository where a commit subject alone is unclear. Open with a one-line
-            summary, then grouped bullets. Describe only what these commits changed; do not
-            invent changes and do not speculate about untested behaviour.
-
       - name: Publish release
         if: needs.version.outputs.tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
-          NOTES: ${{ steps.notes.outputs.final-message }}
+          NOTES: ${{ needs.notes.outputs.notes }}
         working-directory: bin/targets/qualcommbe/ipq53xx
         run: |
           factory="$(find . -maxdepth 1 -name '*gl-be9300*factory*.bin' -print -quit)"
